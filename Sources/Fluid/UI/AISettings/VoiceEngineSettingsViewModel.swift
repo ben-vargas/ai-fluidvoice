@@ -146,6 +146,8 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
             models = models.filter { $0.provider == .openai }
         case .qwen:
             models = models.filter { $0.provider == .qwen }
+        case .xai:
+            models = models.filter { $0.provider == .xai }
         }
 
         if self.englishOnlyFilter {
