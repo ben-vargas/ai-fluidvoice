@@ -5523,6 +5523,9 @@ final class SettingsStore: ObservableObject {
         // MARK: - Other transcribe.cpp Models
 
         case qwen3Asr17B = "qwen3-asr-1.7b"
+        // MARK: - Cloud (opt-in, never a default)
+
+        case grokSTT = "grok-stt"
 
         var canRemoveDownloadedFiles: Bool {
             !self.usesAppleLogo && self != .qwen3Asr
@@ -5571,6 +5574,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return "Whisper Large Turbo"
             case .whisperLarge: return "Whisper Large"
             case .qwen3Asr17B: return "Qwen3 ASR 1.7B"
+            case .grokSTT: return "Grok Speech (xAI)"
             }
         }
 
@@ -5586,6 +5590,7 @@ final class SettingsStore: ObservableObject {
             case .appleSpeechAnalyzer: return "EN, ES, FR, DE, IT, JA, KO, PT, ZH"
             case .whisperTiny, .whisperBase, .whisperSmall, .whisperMedium, .whisperLargeTurbo, .whisperLarge:
                 return "99 Languages"
+            case .grokSTT: return "25 Languages (Select or Auto)"
             }
         }
 
@@ -5608,6 +5613,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return "~845.3 MiB"
             case .whisperLarge: return "~1.55 GiB"
             case .qwen3Asr17B: return "~2.03 GiB"
+            case .grokSTT: return "Cloud, no download"
             }
         }
 
@@ -5627,7 +5633,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return 886_381_728
             case .whisperLarge: return 1_668_741_440
             case .qwen3Asr17B: return 2_185_030_624
-            case .appleSpeech, .appleSpeechAnalyzer: return 0
+            case .appleSpeech, .appleSpeechAnalyzer, .grokSTT: return 0
             }
         }
 
@@ -5643,7 +5649,7 @@ final class SettingsStore: ObservableObject {
             switch self {
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro, .parakeetRealtime, .qwen3Asr, .qwen3Asr17B, .cohereTranscribeSixBit,
                  .cohereV2, .cohereV2Nano, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320, .appleSpeech,
-                 .appleSpeechAnalyzer: return false
+                 .appleSpeechAnalyzer, .grokSTT: return false
             default: return true
             }
         }
@@ -5776,6 +5782,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return "Higher Quality but Faster"
             case .whisperLarge: return "Maximum Accuracy"
             case .qwen3Asr17B: return "Qwen3 - Multilingual 1.7B"
+            case .grokSTT: return "Grok Speech - Cloud"
             }
         }
 
@@ -5816,6 +5823,8 @@ final class SettingsStore: ObservableObject {
                 return "Best possible accuracy. Large download and memory usage."
             case .qwen3Asr17B:
                 return "Automatically detects 30 languages. Transcribes on your Mac after you stop recording."
+            case .grokSTT:
+                return GrokSTTSettingsCopy.cardDescription
             }
         }
 
@@ -5832,8 +5841,8 @@ final class SettingsStore: ObservableObject {
                 return self.cohereV2Descriptor?.requiredMemoryGB ?? 8.0
             case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
                 return 8.0
-            case .appleSpeech, .appleSpeechAnalyzer:
-                return 2.0 // Built-in, minimal overhead
+            case .appleSpeech, .appleSpeechAnalyzer, .grokSTT:
+                return 2.0 // Built-in or cloud, minimal overhead
             case .whisperTiny:
                 return 2.0
             case .whisperBase:
@@ -5886,6 +5895,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return 3
             case .whisperLarge: return 1
             case .qwen3Asr17B: return 3
+            case .grokSTT: return 4
             }
         }
 
@@ -5908,6 +5918,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return 5
             case .whisperLarge: return 5
             case .qwen3Asr17B: return 5
+            case .grokSTT: return 4
             }
         }
 
@@ -5930,6 +5941,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return 0.65
             case .whisperLarge: return 0.20
             case .qwen3Asr17B: return 0.50
+            case .grokSTT: return 0.70
             }
         }
 
@@ -5952,6 +5964,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return 0.95
             case .whisperLarge: return 1.00
             case .qwen3Asr17B: return 1.00
+            case .grokSTT: return 0.88
             }
         }
 
@@ -5966,6 +5979,7 @@ final class SettingsStore: ObservableObject {
             case .parakeetTDT, .parakeetTDTv2: return "FluidVoice Pick"
             case .parakeetRealtime, .qwen3Asr: return "Beta"
             case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320: return "Beta"
+            case .grokSTT: return GrokSTTSettingsCopy.badge
             default: return self.isNew ? "New" : nil
             }
         }
@@ -6011,6 +6025,8 @@ final class SettingsStore: ObservableObject {
             switch self {
             case .parakeetRealtime:
                 return 0.2
+            case .grokSTT:
+                return 0.25 // Paces audio sent to the xAI socket; recognition happens server-side.
             case .nemotronStreaming, .nemotronStreaming320:
                 return 0.32
             case .cohereTranscribeSixBit:
@@ -6026,7 +6042,7 @@ final class SettingsStore: ObservableObject {
         /// Cohere performs better with a slightly larger prefix than the default 1 second.
         var minimumStreamingPreviewSeconds: Double {
             switch self {
-            case .parakeetRealtime:
+            case .parakeetRealtime, .grokSTT:
                 return 0.2
             case .nemotronStreaming, .nemotronStreaming320:
                 return 0.64
@@ -6046,6 +6062,7 @@ final class SettingsStore: ObservableObject {
             case openai = "OpenAI"
             case qwen = "Qwen"
             case cohere = "Cohere"
+            case xai = "xAI"
         }
 
         /// Which provider this model belongs to
@@ -6061,6 +6078,8 @@ final class SettingsStore: ObservableObject {
                 return .cohere
             case .whisperTiny, .whisperBase, .whisperSmall, .whisperMedium, .whisperLargeTurbo, .whisperLarge:
                 return .openai
+            case .grokSTT:
+                return .xai
             }
         }
 
@@ -6072,7 +6091,7 @@ final class SettingsStore: ObservableObject {
         /// Whether this model is built-in or already downloaded on disk
         var isInstalled: Bool {
             switch self {
-            case .appleSpeech, .appleSpeechAnalyzer:
+            case .appleSpeech, .appleSpeechAnalyzer, .grokSTT:
                 return true
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro:
                 #if canImport(FluidAudio)
@@ -6182,6 +6201,8 @@ final class SettingsStore: ObservableObject {
                 return "Apple"
             case .whisperTiny, .whisperBase, .whisperSmall, .whisperMedium, .whisperLargeTurbo, .whisperLarge:
                 return "OpenAI"
+            case .grokSTT:
+                return "xAI"
             }
         }
 
@@ -6208,7 +6229,14 @@ final class SettingsStore: ObservableObject {
                 return "#A2AAAD" // Apple Gray
             case .whisperTiny, .whisperBase, .whisperSmall, .whisperMedium, .whisperLargeTurbo, .whisperLarge:
                 return "#10A37F" // OpenAI Teal
+            case .grokSTT:
+                return "#000000"
             }
+        }
+
+        /// Sends audio off the Mac. Cloud engines have no local files to download or delete.
+        var isCloudEngine: Bool {
+            self == .grokSTT
         }
     }
 
@@ -6720,6 +6748,8 @@ extension SettingsStore.SpeechModel {
             return "40 language-locales"
         case .appleSpeechAnalyzer:
             return "EN, ES, FR, DE, IT, JA, KO, PT, ZH"
+        case .grokSTT:
+            return GrokSTTLanguage.supportedCodesSummary
         default:
             return nil
         }
