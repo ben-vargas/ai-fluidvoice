@@ -2393,6 +2393,7 @@ extension DictationE2ETests {
     func testPrivateAIVerificationStateDoesNotReplaceExternalCleanupRoute() {
         self.withPromptAndProviderSettingsRestored {
             let settings = SettingsStore.shared
+            settings.removeDictationPromptConfiguration(for: .default)
             let privateProviderID = PrivateAIProviderFeature.shared.providerID
             let privateModelID = PrivateAIProviderFeature.shared.defaultModelID
             settings.selectedProviderID = "openai"
@@ -2502,6 +2503,7 @@ extension DictationE2ETests {
     func testAppDefaultOverrideDoesNotUseLegacyFluidIntelligenceRoute() {
         self.withPromptAndProviderSettingsRestored {
             let settings = SettingsStore.shared
+            settings.removeDictationPromptConfiguration(for: .default)
             let appBundleID = "com.example.editor"
             settings.appPromptBindings = [
                 SettingsStore.AppPromptBinding(
@@ -2976,6 +2978,7 @@ extension DictationE2ETests {
     private func withPromptAndProviderSettingsRestored(run: () -> Void) {
         self.withRestoredDefaults(
             keys: [
+                self.dictationPromptConfigurationsKey,
                 self.dictationPromptProfilesKey,
                 self.appPromptBindingsKey,
                 self.selectedDictationPromptIDKey,

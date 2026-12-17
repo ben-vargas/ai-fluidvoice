@@ -276,6 +276,13 @@ final nonisolated class UpdateInstallationPipelineTests: XCTestCase {
                 guard SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess, let certificate,
                       let summary = SecCertificateCopySubjectSummary(certificate) as String?, summary.hasPrefix(prefix)
                 else { continue }
+                // A valid signing identity from an unrelated team cannot sign these upstream fixtures.
+                let teamOID = kSecOIDOrganizationalUnitName
+                guard let values = SecCertificateCopyValues(certificate, [teamOID] as CFArray, nil) as? [String: Any],
+                      let field = values[teamOID as String] as? [String: Any],
+                      let team = field[kSecPropertyKeyValue as String] as? String,
+                      Self.approvedTeams.contains(team)
+                else { continue }
                 var trust: SecTrust?
                 guard let policy = SecPolicyCreateWithProperties(kSecPolicyAppleCodeSigning, nil),
                       SecTrustCreateWithCertificates(certificate, policy, &trust) == errSecSuccess, let trust,
@@ -284,7 +291,7 @@ final nonisolated class UpdateInstallationPipelineTests: XCTestCase {
                 else { continue }
                 return Insecure.SHA1.hash(data: SecCertificateCopyData(certificate) as Data).map { String(format: "%02x", $0) }.joined()
             }
-            throw XCTSkip("A valid \(prefix) signing identity is required for signed pipeline fixtures.")
+            throw XCTSkip("An approved upstream team’s \(prefix) signing identity is required for signed pipeline fixtures.")
         }
 
         private func sign(_ bundle: URL, identity: String) throws {
