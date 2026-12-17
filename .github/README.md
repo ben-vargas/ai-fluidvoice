@@ -47,9 +47,11 @@ The app includes a Metal shader, so Xcode needs its Metal Toolchain component. I
 
 For a Debug build with full diagnostic logging, use the upstream `./build.sh`. It produces a separate "FluidVoice Debug" app.
 
-## Stable base
+## Branches and releases
 
-The Plus changes on `main` are based on upstream FluidVoice **v1.6.15**. The original `plus` branch contains the earlier v1.6.13-based implementation. For future updates, use the upstream release tag as the base and review the Plus changes against it before merging into this fork's `main`.
+The default branch, `plus`, contains FluidVoice Plus. Target `plus` for pull requests and tag reviewed commits on that branch for [Plus releases](https://github.com/ben-vargas/ai-fluidvoice/releases).
+
+The `main` branch mirrors the latest stable [upstream FluidVoice release](https://github.com/altic-dev/FluidVoice/releases/latest), currently **v1.6.15**. When updating the fork, fast-forward `main` to the upstream release tag, then rebase and review the Plus changes against that base.
 
 ## License
 
