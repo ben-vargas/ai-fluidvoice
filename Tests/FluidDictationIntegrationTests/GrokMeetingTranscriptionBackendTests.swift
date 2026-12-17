@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 @testable import FluidVoice_Debug
+import os
 import XCTest
 
 @MainActor
@@ -705,7 +706,7 @@ final class GrokMeetingLiveRecognizerTests: XCTestCase {
 
 @MainActor
 final class GrokMeetingNemotronBackendTests: XCTestCase {
-    // MARK: Routing
+    // MARK: - Routing
 
     func testGrokUsesTheCanonicalBackendWhereverItCanRun() {
         // The canonical backend needs the local Nemotron model, which is Apple Silicon only.
@@ -716,13 +717,12 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
         #endif
         XCTAssertEqual(GrokMeetingBackends.backendID(languageCode: "en", selectedModel: .grokSTT), canonical)
         XCTAssertEqual(GrokMeetingBackends.backendID(languageCode: "uk", selectedModel: .grokSTT), canonical)
-        // A Grok language upstream's canonical pipeline does not know keeps the in-pipeline workflow.
-        XCTAssertEqual(GrokMeetingBackends.backendID(languageCode: "ja", selectedModel: .grokSTT), .grokSTT)
+        XCTAssertEqual(GrokMeetingBackends.backendID(languageCode: "ja", selectedModel: .grokSTT), canonical)
         // A language Grok lacks, or another engine, leaves the meeting to upstream.
         XCTAssertNil(GrokMeetingBackends.backendID(languageCode: "et", selectedModel: .grokSTT))
         XCTAssertNil(GrokMeetingBackends.backendID(languageCode: "en", selectedModel: .fluidParakeetPro))
 
-        XCTAssertTrue(GrokMeetingBackends.canonicalLanguageCodes.isSubset(of: VoiceEngineLanguageCatalog.parakeetV3LanguageIDs))
+        XCTAssertEqual(GrokMeetingBackends.canonicalLanguageCodes, Set(GrokSTTLanguage.codes))
         XCTAssertTrue(GrokMeetingBackends.canonicalLanguageCodes.isSubset(of: Set(GrokSTTLanguage.codes)))
         XCTAssertTrue(GrokMeetingBackends.diarizesWithNemotron(.grokSTTNemotron))
         XCTAssertFalse(GrokMeetingBackends.diarizesWithNemotron(.grokSTT))
@@ -774,7 +774,33 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
     }
     #endif
 
-    // MARK: Plan and execute
+    // MARK: - Plan and execute
+
+    func testMeetingLanguagesAreGatedByEngineButOldSessionsStayReadable() throws {
+        let local = Set(MeetingRetranscriptionLanguage.languages(grokSelected: false).map(\.id))
+        let cloud = MeetingRetranscriptionLanguage.languages(grokSelected: true).map(\.id)
+        XCTAssertEqual(Set(cloud), local.union(GrokSTTLanguage.codes))
+        XCTAssertEqual(Set(cloud).count, cloud.count)
+        XCTAssertNil(MeetingRetranscriptionLanguage.canonicalCode("ja", grokSelected: false))
+        XCTAssertEqual(MeetingRetranscriptionLanguage.canonicalCode("ja", grokSelected: true), "ja")
+        XCTAssertTrue(MeetingRetranscriptionLanguage.storedCodes.contains("ja"))
+        XCTAssertNil(MeetingRetranscriptionLanguage.canonicalCode("xx", grokSelected: true))
+    }
+
+    func testJapaneseGrokMeetingUsesLocalSpeakerPlanningWithoutLocalSpeech() throws {
+        let session = self.makeSession(tracks: [self.makeMicTrack(chunks: [self.makeChunk(start: 100, end: 103)])], languageCode: "ja")
+        let backend = self.makeBackend(local: FakeLocalRuntime(), transcriber: { _, _, _ in GrokSTTRESTTranscript(text: "", words: []) })
+        let request = MeetingBackendRequest(
+            attemptID: UUID(),
+            session: session,
+            sessionDirectory: FileManager.default.temporaryDirectory,
+            configuration: MeetingFinalProcessingConfiguration(asrModel: SettingsStore.SpeechModel.grokSTT.rawValue, languageCode: "ja")
+        )
+        let plan = try backend.plan(request)
+        XCTAssertNil(plan.agreementDefect(with: request, descriptor: backend.descriptor))
+        XCTAssertEqual(plan.backendID, .grokSTTNemotron)
+        XCTAssertThrowsError(try MeetingProviderOptions.resolve(request.configuration))
+    }
 
     func testPlanCarriesGrokIdentityAndUpstreamsChecks() throws {
         let session = self.makeSession(tracks: [self.makeMicTrack(chunks: [self.makeChunk(start: 100, end: 103)])])
@@ -878,7 +904,7 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
         XCTAssertEqual(uploads.all.count, 1, "The second epoch is not uploaded once the attempt is lost")
     }
 
-    // MARK: Speech session
+    // MARK: - Speech session
 
     func testSessionOffsetsWordsAcrossRequestsAndKeepsThemInsideTheirAudio() async throws {
         let uploads = Uploads()
@@ -949,17 +975,20 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
 
     func testSessionTreatsSilenceAsEmptyAndRetriesWhatWaitingCanFix() async throws {
         let failures = GrokMeetingUploadFailures()
-        var calls = 0
-        var waits: [Int] = []
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let waits = OSAllocatedUnfairLock(initialState: [Int]())
         var session = self.makeASRSession(failures: failures) { _, _, _ in
-            calls += 1
-            switch calls {
+            let count = calls.withLock { value in
+                value += 1
+                return value
+            }
+            switch count {
             case 1: throw GrokSTTError.emptyTranscript
             case 2: throw GrokSTTError.timeout
             default: return GrokSTTRESTTranscript(text: "recovered", words: [])
             }
         }
-        session.retryDelay = { waits.append($0) }
+        session.retryDelay = { delay in waits.withLock { $0.append(delay) } }
 
         let silence = try await session.transcribeWithTimings([Float](repeating: 0, count: 16_000))
         XCTAssertEqual(silence.result.text, "")
@@ -967,15 +996,15 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
 
         let retried = try await session.transcribeWithTimings([Float](repeating: 0, count: 16_000))
         XCTAssertEqual(retried.result.text, "recovered")
-        XCTAssertEqual(waits, [1])
+        XCTAssertEqual(waits.withLock { $0 }, [1])
         XCTAssertNil(failures.first, "A request that succeeded on retry is not a failure")
     }
 
     func testSessionRecordsALostAttemptAndStopsUploading() async {
         let failures = GrokMeetingUploadFailures()
-        var calls = 0
+        let calls = OSAllocatedUnfairLock(initialState: 0)
         var session = self.makeASRSession(failures: failures) { _, _, _ in
-            calls += 1
+            calls.withLock { $0 += 1 }
             throw GrokSTTError.offline
         }
         session.retryDelay = { _ in }
@@ -988,7 +1017,7 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
                 XCTAssertEqual(error as? GrokSTTError, .offline)
             }
         }
-        XCTAssertEqual(calls, GrokMeetingASRSession.attempts, "Retried within the first request, then never again")
+        XCTAssertEqual(calls.withLock { $0 }, GrokMeetingASRSession.attempts, "Retried within the first request, then never again")
         XCTAssertEqual(failures.first, .offline)
     }
 
@@ -1024,7 +1053,7 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
         XCTAssertTrue(untimed.words.isEmpty)
     }
 
-    // MARK: Fixtures
+    // MARK: - Fixtures
 
     private final class Uploads: @unchecked Sendable {
         struct Upload {

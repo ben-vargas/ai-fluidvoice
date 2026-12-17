@@ -3,8 +3,8 @@ import Foundation
 extension MeetingBackendID {
     /// Grok Speech (xAI) through the in-pipeline workflow, which transcribes with the
     /// selected voice engine. `GrokMeetingBackends` chooses it only where the canonical Grok
-    /// backend cannot run: on Intel Macs, and for a Grok language outside the canonical set.
-    static let grokSTT = MeetingBackendID(rawValue: "hosted-grok-stt-legacy-v1")
+    /// backend cannot run: on Intel Macs.
+    nonisolated static let grokSTT = MeetingBackendID(rawValue: "hosted-grok-stt-legacy-v1")
 }
 
 /// Runs the same in-pipeline workflow as `MeetingLegacyCompatibilityBackend` (local

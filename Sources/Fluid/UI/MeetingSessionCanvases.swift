@@ -1545,6 +1545,10 @@ private struct MeetingRetranscriptionLanguageSheet: View {
                 .fluidText(.body)
                 .foregroundStyle(self.theme.look.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+            if GrokMeetingCaptions.areSelected(languageCode: self.selection) {
+                Text("Grok will send the saved audio to xAI for transcription.")
+                    .fluidText(.label)
+            }
             Menu {
                 Picker("Language", selection: self.$selection) {
                     ForEach(self.languages) { language in
