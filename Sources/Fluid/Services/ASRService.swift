@@ -3062,9 +3062,6 @@ final class ASRService: ObservableObject {
         self.benchmarkLastChunkSampleCount = 0
         (self.transcriptionProvider as? FluidAudioProvider)?.resetStreamingPreviewCache()
         GrokSTTRetryCenter.shared.recordingWillStart()
-        if !forDictionaryTraining {
-            (self.transcriptionProvider as? LiveSessionTranscriptionProvider)?.recordingSessionWillStart()
-        }
         self.audioCapturePipeline.setRecordingEnabled(
             true,
             sessionID: captureSessionID,
@@ -3276,6 +3273,9 @@ final class ASRService: ObservableObject {
                 startAttempt += 1
             }
             self.isDictionaryTrainingCaptureActive = forDictionaryTraining
+            if !forDictionaryTraining {
+                (self.transcriptionProvider as? LiveSessionTranscriptionProvider)?.recordingSessionWillStart()
+            }
             self.isRunning = true
             DebugLogger.shared.info(
                 "✅ Audio capture running after first PCM (session=\(captureSessionID))",
@@ -3672,6 +3672,8 @@ final class ASRService: ObservableObject {
             self.publishStoppedState(for: stoppingSessionID)
             self.finishDeferredStopUIInvalidation()
             if self.benchmarkSessionID == stoppingSessionID {
+                // Silence and empty captures may skip transcribeFinal entirely.
+                self.grokSTTProvider?.recordingSessionDidCancel()
                 self.isStoppingFinalTranscription = false
             }
         }
@@ -4366,6 +4368,8 @@ final class ASRService: ObservableObject {
         await self.transcriptionExecutor.cancelAndAwaitPending()
 
         guard self.activeActivityLease == lease else { throw CancellationError() }
+        self.grokSTTProvider?.recordingSessionDidCancel()
+        self.grokSTTProvider = nil
         self.fluidAudioProvider = nil
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil

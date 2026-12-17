@@ -608,6 +608,23 @@ final class GrokSTTRetryCenterTests: XCTestCase {
         XCTAssertTrue(reprocess.texts.isEmpty, "Reprocess stops a running capture, so it must not start")
     }
 
+    func testRetryUsesMetadataThatArrivesWhileUploading() async {
+        let gate = TestGate()
+        let reprocess = Reprocess()
+        let center = self.makeCenter(transcribe: { _, _ in
+            await gate.wait()
+            return "recovered"
+        })
+        reprocess.install(on: center)
+        center.retain(samples: self.samples, error: .timeout, configuration: self.configuration)
+        center.retry()
+        center.noteEmptyResult(isNormalRoute: true, wasEdit: false, wasCommand: false, wasPromptTest: false, wasCancelled: false)
+        gate.signal()
+        await center.retryInFlight?.value
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertEqual(reprocess.steps, ["decision:type", "pasted", "teardown"])
+    }
+
     func testANewRecordingDuringTheUploadDiscardsTheRetry() async {
         let gate = TestGate()
         let reprocess = Reprocess()

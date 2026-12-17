@@ -15,14 +15,14 @@ nonisolated enum GrokSTTSettingsCopy {
     static let meetingLanguageFallback =
         "Meetings in a language Grok doesn't support are transcribed on this Mac instead."
 
-    static let apiKeyConfigured = "Using the xAI key saved under AI Providers."
-    static let apiKeyMissing = "No xAI key yet. Add one under AI Providers (AI Enhancement), then come back to activate."
+    static let apiKeyConfigured = "Using the xAI key saved under Cloud AI Providers."
+    static let apiKeyMissing = "No xAI key yet. Add one under Cloud AI Providers, then come back to activate."
 
     static let apiKeyBilling =
         "Billed to your xAI API account at xAI's published speech-to-text rates."
 
     static let sharedKeyRemoval =
-        "Removing the xAI provider under AI Providers also turns off Grok Speech."
+        "Removing the xAI provider under Cloud AI Providers also turns off Grok Speech."
 
     static let cliSessionExperimental =
         "Uses your signed-in Grok CLI session (~/.grok/auth.json), read-only. xAI does not document this token for " +
