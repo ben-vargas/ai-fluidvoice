@@ -251,6 +251,8 @@ struct ContentView: View {
     private struct PendingAIReprocess {
         let text: String
         let initialDictionaryRule: DictionaryReplacementRule?
+        /// Retain only the shortcut so a later cleanup attempt reads current credentials.
+        var shortcutSlot: SettingsStore.DictationShortcutSlot = .primary
     }
 
     @State private var pendingAIReprocess: PendingAIReprocess?
@@ -4283,7 +4285,11 @@ struct ContentView: View {
         {
             DebugLogger.shared.info("Actions: Reprocessing pending failed dictation", source: "ContentView")
             Task { @MainActor in
-                await self.reprocessDictationText(pending.text.trimmingCharacters(in: .whitespacesAndNewlines), initialDictionaryRule: pending.initialDictionaryRule)
+                await self.reprocessDictationText(
+                    pending.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                    initialDictionaryRule: pending.initialDictionaryRule,
+                    shortcutSlot: pending.shortcutSlot
+                )
             }
             return
         }
@@ -4614,9 +4620,11 @@ struct ContentView: View {
     private func reprocessDictationText(
         _ transcribedText: String,
         initialDictionaryRule: DictionaryReplacementRule? = nil,
+        shortcutSlot: SettingsStore.DictationShortcutSlot = .primary,
         delivery recoveredDelivery: GrokSTTRecoveredDelivery? = nil
     ) async {
         let delivery = recoveredDelivery ?? .unrestricted
+        let cleanupSlot = delivery.stopSnapshot?.shortcutSlot ?? shortcutSlot
         // If live recording is still active, stop it first so reprocess does not
         // leave ASR running in the background (which causes the next hotkey press
         // to behave like a stop instead of start).
@@ -4647,17 +4655,17 @@ struct ContentView: View {
         let textNormalizer = await DictationTextNormalizationService.shared.formatter(for: punctuationFormattedText)
         let normalizedTranscribedText = textNormalizer.normalize(punctuationFormattedText, phase: .beforeCleanup)
         var finalText = normalizedTranscribedText
-        let shouldUseAI = delivery.stopSnapshot?.usesAI ?? DictationAIPostProcessingGate.isConfigured(for: .primary, appBundleID: appInfo.bundleId)
+        let shouldUseAI = delivery.stopSnapshot?.usesAI ?? DictationAIPostProcessingGate.isConfigured(for: cleanupSlot, appBundleID: appInfo.bundleId)
         if shouldUseAI {
             postProcessingModel = delivery.stopSnapshot?.route.model ?? self.currentDictationAIModelInfo(
-                dictationSlot: .primary,
+                dictationSlot: cleanupSlot,
                 appBundleID: appInfo.bundleId
             ).model
             let postProcessingStart = ProcessInfo.processInfo.systemUptime
             do {
                 let result = try await self.processTextWithAIMetrics(
                     normalizedTranscribedText,
-                    dictationSlot: .primary,
+                    dictationSlot: cleanupSlot,
                     stopSnapshot: delivery.stopSnapshot
                 )
                 finalText = result.text
@@ -4766,7 +4774,7 @@ struct ContentView: View {
 
         NotchOverlayManager.shared.updateTranscriptionText("")
         if shouldShowAIProcessingFailure {
-            self.pendingAIReprocess = .init(text: transcribedText, initialDictionaryRule: initialDictionaryRule)
+            self.pendingAIReprocess = .init(text: transcribedText, initialDictionaryRule: initialDictionaryRule, shortcutSlot: cleanupSlot)
             NotchContentState.shared.showAIProcessingFailure()
             self.menuBarManager.finishProcessingKeepingOverlayVisible()
             if let aiFallbackNotificationError {

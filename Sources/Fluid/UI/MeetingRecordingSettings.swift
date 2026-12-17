@@ -80,8 +80,24 @@ struct MeetingRecordingSettings: View {
             || self.applications.contains { $0.id == self.draft.selectedApplicationID }
     }
 
+    private var transcriptLanguageDetail: String {
+        let code = self.draft.languageCode
+        guard MeetingRetranscriptionLanguage.canonicalCode(code) != nil else {
+            if GrokSTTLanguage.codes.contains(code) {
+                return "\(GrokSTTLanguage.displayName(for: code)) requires Grok Speech. Select it in Models or choose another language."
+            }
+            return "Choose a supported language for the transcript."
+        }
+        return GrokMeetingCaptions.areSelected(languageCode: code)
+            ? "Grok sends meeting audio to xAI for live captions and again for the final transcript. Speaker labels stay on this Mac."
+            : "This language uses local transcription. Local live captions are available in English."
+    }
+
     private var saveHelp: String? {
         guard !self.canSave else { return nil }
+        if MeetingRetranscriptionLanguage.canonicalCode(self.draft.languageCode) == nil {
+            return MeetingModelValidationError.unsupportedLanguage.localizedDescription
+        }
         if !self.microphones.contains(where: { $0.id == self.draft.selectedMicrophoneID }) {
             return "Choose an available microphone to save this setup."
         }
@@ -211,9 +227,7 @@ struct MeetingRecordingSettings: View {
             MeetingSettingsGroup(title: "Transcript language") {
                 MeetingAdaptiveSetupRow(
                     title: "Language",
-                    detail: GrokMeetingCaptions.areSelected(languageCode: self.draft.languageCode)
-                        ? "Grok sends meeting audio to xAI for live captions and again for the final transcript. Speaker labels stay on this Mac."
-                        : "This language uses local transcription. Local live captions are available in English."
+                    detail: self.transcriptLanguageDetail
                 ) {
                     Menu {
                         Picker("Meeting language", selection: self.$draft.languageCode) {

@@ -10,6 +10,7 @@ struct DictationStopSnapshot {
 
     private(set) var target: TypingService.RecordingTargetContext?
     private(set) var appInfo: (name: String, bundleId: String, windowTitle: String)
+    let shortcutSlot: SettingsStore.DictationShortcutSlot
     let route: DictationProviderRoute
     let overlayLabel: String
     let usesAI: Bool
@@ -30,6 +31,7 @@ struct DictationStopSnapshot {
     var forGrokRetry: Self {
         var snapshot = self
         snapshot.target = nil
+        snapshot.appInfo.windowTitle = ""
         snapshot.precedingText = ""
         snapshot.typingContext = nil
         return snapshot
@@ -133,6 +135,7 @@ struct DictationStopSnapshot {
         return Self(
             target: target,
             appInfo: appInfo,
+            shortcutSlot: slot,
             route: route,
             overlayLabel: label,
             usesAI: target != nil && DictationAIPostProcessingGate.isProviderConfigured(

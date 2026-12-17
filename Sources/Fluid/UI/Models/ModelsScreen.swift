@@ -333,7 +333,11 @@ struct ModelsScreen: View {
             case .cancelling: return "Cancelling…"
             }
         }
-        return self.speech.isPreparingSelectedModel ? "Preparing…" : nil
+        if self.speech.isPreparingSelectedModel { return "Preparing…" }
+        if self.settings.selectedSpeechModel == .grokSTT, !GrokSTTCredentialsPanel.canActivate(.grokSTT) {
+            return "Sign-in required"
+        }
+        return nil
     }
 
     private var isCleanupActive: Bool {
