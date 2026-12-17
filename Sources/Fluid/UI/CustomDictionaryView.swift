@@ -598,9 +598,14 @@ struct CustomDictionaryView: View {
                     self.handleTrainingReplacementChange(oldValue: oldValue, newValue: newValue)
                 }
 
-            self.voiceMatchingSettingsRow
-
-            self.trainingRecorderPanel
+            if self.settings.selectedSpeechModel.isCloudEngine, !self.isTrainingBusy, !self.isAutomaticTrainingEnabled {
+                Text("Grok uses your saved dictionary entries as hints. Add spellings manually, or switch to a local speech model to record pronunciation samples.")
+                    .fluidText(.label)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                self.voiceMatchingSettingsRow
+                self.trainingRecorderPanel
+            }
 
             self.trainingFinalOutputPanel
 
@@ -2188,7 +2193,7 @@ struct CustomDictionaryView: View {
     }
 
     private func startTrainingSample() async {
-        guard self.isAutomaticTrainingEnabled, self.canRecordTrainingSample else {
+        guard !self.settings.selectedSpeechModel.isCloudEngine, self.isAutomaticTrainingEnabled, self.canRecordTrainingSample else {
             self.isAutomaticTrainingEnabled = false
             return
         }

@@ -206,7 +206,7 @@ struct ModelsScreen: View {
             symbol: .logo(.speech(self.settings.selectedSpeechModel)),
             title: "Speech model",
             detail: self.settings.selectedSpeechModel.humanReadableName,
-            placement: self.usesAppleServers ? .mayUseAppleServers : .onDevice,
+            placement: self.speechPlacement,
             status: self.speechStatus,
             actionTitle: "Change",
             info: self.speechInfo
@@ -237,9 +237,8 @@ struct ModelsScreen: View {
         }
     }
 
-    /// Apple's older speech engine may send audio to Apple; every other speech model runs here.
-    private var usesAppleServers: Bool {
-        self.settings.selectedSpeechModel == .appleSpeech
+    private var speechPlacement: ModelPlacement {
+        .speech(self.settings.selectedSpeechModel)
     }
 
     private var speechInfo: ModelsCardInfo {
@@ -248,9 +247,7 @@ struct ModelsScreen: View {
             heading: "Writes down what you say",
             lines: [
                 "Hears you and types each word as you speak.",
-                self.usesAppleServers
-                    ? "Apple may process your audio on its servers. Change it to switch language."
-                    : "Runs on this Mac, even offline. Change it to switch language.",
+                self.speechPlacement.speechDescription,
             ]
         )
     }
@@ -379,24 +376,39 @@ struct ModelsScreen: View {
     }
 }
 
+/// Where a model runs, beside the card's title.
+enum ModelPlacement {
+    case onDevice
+    case mayUseAppleServers
+    case xai
+
+    static func speech(_ model: SettingsStore.SpeechModel) -> Self {
+        if model.isCloudEngine { return .xai }
+        return model == .appleSpeech ? .mayUseAppleServers : .onDevice
+    }
+
+    var speechDescription: String {
+        switch self {
+        case .onDevice: "Runs on this Mac, even offline. Change it to switch language."
+        case .mayUseAppleServers: "Apple may process your audio on its servers. Change it to switch language."
+        case .xai: GrokSTTSettingsCopy.cardDescription
+        }
+    }
+
+    var text: String {
+        switch self {
+        case .onDevice: "On device"
+        case .mayUseAppleServers: "May use Apple servers"
+        case .xai: "Cloud · xAI"
+        }
+    }
+}
+
 private struct ModelsCard: View {
     /// A model shows its maker's logo; a settings page shows a symbol.
     enum Symbol {
         case logo(FluidModelLogo.Mark)
         case glyph(String)
-    }
-
-    /// Where a model runs, beside the card's title.
-    enum Placement {
-        case onDevice
-        case mayUseAppleServers
-
-        var text: String {
-            switch self {
-            case .onDevice: "On device"
-            case .mayUseAppleServers: "May use Apple servers"
-            }
-        }
     }
 
     @Environment(\.theme) private var theme
@@ -405,7 +417,7 @@ private struct ModelsCard: View {
     let title: String
     /// The model in use, or what the page behind the card holds.
     let detail: String
-    var placement: Placement?
+    var placement: ModelPlacement?
     /// Shown only when the model is not simply working.
     let status: String?
     let actionTitle: String?

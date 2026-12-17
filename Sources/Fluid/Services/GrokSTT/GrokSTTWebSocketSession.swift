@@ -7,7 +7,7 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
     static let createdBudget: TimeInterval = 20
     static let doneTimeout: TimeInterval = 3
 
-    enum State: String, Sendable {
+    enum State: String {
         case idle
         case connecting
         case waitCreated
@@ -144,7 +144,7 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
             throw GrokSTTError.cancelled
         } catch {
             self.fail(self.mapError(error), close: true)
-            throw self.lock.withLock({ self.stickyError }) ?? self.mapError(error)
+            throw self.lock.withLock { self.stickyError } ?? self.mapError(error)
         }
     }
 
@@ -327,7 +327,7 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
 
     private func connectWithCreatedBudget(request: URLRequest) async throws -> any GrokSTTWebSocketConnection {
         try await self.withCreatedBudget {
-            UncheckedConnection(connection: try await self.transport.connect(request: request))
+            try UncheckedConnection(connection: await self.transport.connect(request: request))
         }.connection
     }
 
@@ -592,7 +592,7 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
         } catch let error as GrokSTTError {
             throw error
         } catch is CancellationError {
-            throw self.lock.withLock({ self.stickyError }) ?? GrokSTTError.cancelled
+            throw self.lock.withLock { self.stickyError } ?? GrokSTTError.cancelled
         } catch {
             throw self.mapError(error)
         }
@@ -718,7 +718,7 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
         do {
             return try await withThrowingTaskGroup(of: DoneWait.self) { group in
                 group.addTask {
-                    .text(try await self.awaitDoneGate())
+                    try .text(await self.awaitDoneGate())
                 }
                 group.addTask {
                     try await Task.sleep(nanoseconds: UInt64(self.doneTimeout * 1_000_000_000))
@@ -751,7 +751,7 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
         } catch let error as GrokSTTError {
             throw error
         } catch is CancellationError {
-            throw self.lock.withLock({ self.stickyError }) ?? GrokSTTError.cancelled
+            throw self.lock.withLock { self.stickyError } ?? GrokSTTError.cancelled
         } catch {
             throw self.mapError(error)
         }
@@ -934,7 +934,7 @@ private struct UncheckedConnection: @unchecked Sendable {
     let connection: any GrokSTTWebSocketConnection
 }
 
-private nonisolated struct GrokSTTServerEvent: Decodable, Sendable {
+private nonisolated struct GrokSTTServerEvent: Decodable {
     let type: String
     let text: String?
     let start: Double?

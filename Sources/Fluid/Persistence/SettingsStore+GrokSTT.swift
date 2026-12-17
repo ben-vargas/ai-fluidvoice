@@ -2,13 +2,15 @@ import Combine
 import Foundation
 
 /// How Grok Speech authenticates. Explicit: an error never switches modes, so billing never changes silently.
-nonisolated enum GrokSTTAuthMode: String, CaseIterable, Identifiable, Sendable {
+nonisolated enum GrokSTTAuthMode: String, CaseIterable, Identifiable {
     /// The xAI key saved under AI Providers (pay-as-you-go API billing).
     case apiKey
     /// The signed-in Grok CLI session in `~/.grok/auth.json` (subscription use).
     case grokCLISession
 
-    var id: String { self.rawValue }
+    var id: String {
+        self.rawValue
+    }
 
     var displayName: String {
         switch self {
@@ -107,7 +109,7 @@ extension SettingsStore {
 
 /// Grok Speech settings carried in a settings backup. Each value is what was saved, so `nil` means
 /// "never set" and a restore leaves this Mac's value alone. No key or session token is ever included.
-nonisolated struct GrokSTTBackupSettings: Codable, Equatable, Sendable {
+nonisolated struct GrokSTTBackupSettings: Codable, Equatable {
     var authMode: String?
     var cliBinaryPath: String?
     var languageCode: String?

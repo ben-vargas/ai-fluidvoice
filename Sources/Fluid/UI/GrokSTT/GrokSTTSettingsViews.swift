@@ -71,6 +71,8 @@ struct GrokSTTCredentialsPanel: View {
     @ObservedObject var settings: SettingsStore
     let theme: AppTheme
 
+    var onCLIStatusChange: (GrokCLISessionStatus) -> Void = { _ in }
+
     static let scrollID = "grok-stt-credentials-panel"
 
     @State private var cliStatus: GrokCLISessionStatus = .missing
@@ -106,7 +108,12 @@ struct GrokSTTCredentialsPanel: View {
                 )
                 self.note(GrokSTTSettingsCopy.apiKeyBilling + " " + GrokSTTSettingsCopy.sharedKeyRemoval)
             case .grokCLISession:
-                self.statusRow(isReady: self.cliStatusIsReady, readyText: self.cliStatusText, missingText: self.cliStatusText)
+                HStack {
+                    self.statusRow(isReady: self.cliStatusIsReady, readyText: self.cliStatusText, missingText: self.cliStatusText)
+                    Button("Recheck") { self.refreshCLIStatus() }
+                        .controlSize(.small)
+                        .help("Read your sign-in status again after running grok in Terminal.")
+                }
                 self.note(GrokSTTSettingsCopy.cliSessionExperimental)
                 HStack(spacing: 6) {
                     TextField("grok CLI path (optional, for session refresh)", text: self.$cliPathDraft)
@@ -126,7 +133,13 @@ struct GrokSTTCredentialsPanel: View {
             self.note(GrokSTTSettingsCopy.meetingLanguageFallback)
         }
         .padding(.top, 4)
-        .onAppear { self.refreshCLIStatus() }
+        .onAppear {
+            self.cliPathDraft = self.settings.grokCLIBinaryPath ?? ""
+            self.refreshCLIStatus()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            self.refreshCLIStatus()
+        }
     }
 
     private var authModeBinding: Binding<GrokSTTAuthMode> {
@@ -145,7 +158,7 @@ struct GrokSTTCredentialsPanel: View {
     }
 
     private var cliStatusIsReady: Bool {
-        if case .available = self.cliStatus { return true }
+        if case .available(_, expired: false) = self.cliStatus { return true }
         return false
     }
 
@@ -166,11 +179,13 @@ struct GrokSTTCredentialsPanel: View {
     }
 
     private func refreshCLIStatus() {
-        self.cliPathDraft = self.settings.grokCLIBinaryPath ?? ""
         guard self.settings.grokSTTAuthMode == .grokCLISession else { return }
         Task.detached(priority: .userInitiated) {
             let status = GrokCLIAuthStore().sessionStatus()
-            await MainActor.run { self.cliStatus = status }
+            await MainActor.run {
+                self.cliStatus = status
+                self.onCLIStatusChange(status)
+            }
         }
     }
 
@@ -223,7 +238,6 @@ struct GrokSTTLanguageMenu: View {
         }
     }
 
-    @ViewBuilder
     private func row(title: String, isSelected: Bool) -> some View {
         HStack {
             Text(title)

@@ -1,6 +1,6 @@
 import Foundation
 
-nonisolated struct StreamingSTTSessionConfiguration: Sendable, Equatable {
+nonisolated struct StreamingSTTSessionConfiguration: Equatable {
     var sampleRate: Int
     var languageCode: String?
     var keyterms: [String]

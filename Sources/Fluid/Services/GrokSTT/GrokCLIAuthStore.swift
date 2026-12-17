@@ -1,6 +1,6 @@
 import Foundation
 
-nonisolated struct GrokCLIAuthEntry: Decodable, Equatable, Sendable {
+nonisolated struct GrokCLIAuthEntry: Decodable, Equatable {
     let key: String
     let expires_at: String?
     let oidc_issuer: String?
@@ -42,7 +42,7 @@ nonisolated struct GrokCLIAuthEntry: Decodable, Equatable, Sendable {
     }
 }
 
-nonisolated struct GrokCLIAuthLoadedEntry: Equatable, Sendable {
+nonisolated struct GrokCLIAuthLoadedEntry: Equatable {
     let scopeKey: String
     let entry: GrokCLIAuthEntry
     let expiresAt: Date?
@@ -50,15 +50,21 @@ nonisolated struct GrokCLIAuthLoadedEntry: Equatable, Sendable {
     let isSelfConsistent: Bool
 }
 
-nonisolated enum GrokCLISessionStatus: Equatable, Sendable {
+nonisolated enum GrokCLISessionStatus: Equatable {
     case missing
     case unreadable
     case parseFailed
     case empty
     case available(email: String?, expired: Bool)
+
+    /// An expired entry can still be refreshed by the CLI when a request starts.
+    var canAttemptSignIn: Bool {
+        if case .available = self { return true }
+        return false
+    }
 }
 
-nonisolated struct GrokCLIAuthStore: Sendable {
+nonisolated struct GrokCLIAuthStore {
     static let maxFileBytes = 1_048_576
     static let expirySkew: TimeInterval = 300
 

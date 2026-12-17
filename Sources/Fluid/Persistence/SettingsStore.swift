@@ -5525,12 +5525,13 @@ final class SettingsStore: ObservableObject {
         // MARK: - Other transcribe.cpp Models
 
         case qwen3Asr17B = "qwen3-asr-1.7b"
+
         // MARK: - Cloud (opt-in, never a default)
 
         case grokSTT = "grok-stt"
 
         var canRemoveDownloadedFiles: Bool {
-            !self.usesAppleLogo && self != .qwen3Asr
+            !self.usesAppleLogo && !self.isCloudEngine && self != .qwen3Asr
         }
 
         var parakeetDescriptor: ParakeetSpeechModelCatalog.Descriptor? {

@@ -71,11 +71,54 @@ final class ModelPickerTests: XCTestCase {
     // MARK: - Speech list
 
     func testBuiltInAndUnmanagedSpeechModelsCannotBeRemoved() {
+        XCTAssertFalse(SettingsStore.SpeechModel.grokSTT.canRemoveDownloadedFiles)
         XCTAssertFalse(SettingsStore.SpeechModel.appleSpeech.canRemoveDownloadedFiles)
         XCTAssertFalse(SettingsStore.SpeechModel.appleSpeechAnalyzer.canRemoveDownloadedFiles)
         XCTAssertFalse(SettingsStore.SpeechModel.qwen3Asr.canRemoveDownloadedFiles)
         XCTAssertTrue(SettingsStore.SpeechModel.whisperSmall.canRemoveDownloadedFiles)
         XCTAssertTrue(SettingsStore.SpeechModel.cohereTranscribeSixBit.canRemoveDownloadedFiles)
+    }
+
+    func testGrokIsSelectableButNeverAnOnboardingRouteOrRecommendation() {
+        XCTAssertTrue(SettingsStore.SpeechModel.availableModels.contains(.grokSTT))
+        let list = SpeechModelPickerContent(languageID: "en", memoryBytes: 16 * self.gib, availableModels: [.grokSTT, .fluidParakeetPro], activeModel: .fluidParakeetPro)
+        XCTAssertEqual(list.models, [.fluidParakeetPro, .grokSTT])
+        XCTAssertEqual(list.recommended, .fluidParakeetPro)
+        let cloudOnly = SpeechModelPickerContent(languageID: "en", memoryBytes: 16 * self.gib, availableModels: [.grokSTT])
+        XCTAssertNil(cloudOnly.recommended)
+        XCTAssertTrue(VoiceEngineLanguageCatalog.routes(forLanguageID: "en", availableModels: [.grokSTT]).isEmpty)
+    }
+
+    func testGrokNeedsAReadableSignInBeforeActivationButCanRefreshExpiredEntries() {
+        for status in [GrokCLISessionStatus.missing, .unreadable, .empty, .parseFailed] {
+            XCTAssertFalse(status.canAttemptSignIn)
+        }
+        XCTAssertTrue(GrokCLISessionStatus.available(email: nil, expired: false).canAttemptSignIn)
+        XCTAssertTrue(GrokCLISessionStatus.available(email: nil, expired: true).canAttemptSignIn)
+    }
+
+    func testSpeechCardDisclosesWhereAudioIsProcessed() {
+        XCTAssertEqual(ModelPlacement.speech(.grokSTT).text, "Cloud · xAI")
+        XCTAssertTrue(ModelPlacement.speech(.grokSTT).speechDescription.contains("xAI"))
+        XCTAssertEqual(ModelPlacement.speech(.cohereV2), .onDevice)
+        XCTAssertEqual(ModelPlacement.speech(.appleSpeech), .mayUseAppleServers)
+    }
+
+    func testGrokLanguagePickerRoundTripsAutomaticAndSpecificLanguages() async {
+        let settings = SettingsStore.shared
+        let key = SettingsStore.grokSTTLanguageDefaultsKey
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        let cohere = settings.selectedCohereV2Language
+        let choices = await VoiceEngineLanguageCatalog.dictationChoices(for: .grokSTT)
+        XCTAssertEqual(choices.first, .grok(nil))
+        XCTAssertEqual(Set(choices.dropFirst()), Set(GrokSTTLanguage.codes.map { .grok($0) }))
+        for choice in choices.reversed() {
+            VoiceEngineLanguageCatalog.apply(choice, to: settings)
+            XCTAssertEqual(VoiceEngineLanguageCatalog.binding(for: .grokSTT, settings: settings), choice)
+        }
+        XCTAssertNil(settings.selectedGrokSTTLanguageCode)
+        XCTAssertEqual(settings.selectedCohereV2Language, cohere)
     }
 
     func testSpeechListPutsTheRecommendationFirstAndListsEachModelOnce() {

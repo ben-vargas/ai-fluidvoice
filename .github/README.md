@@ -18,14 +18,14 @@ For everything that isn't covered here (features, settings, local models, buildi
 
 ## Grok Speech
 
-Pick **Grok Speech (xAI)** under Voice Engine. It is never a default or an onboarding suggestion.
+Open **Models → Speech model → Change**, select **Grok Speech (xAI)**, choose your credentials, and click **Use this model**. It is never a default or an onboarding suggestion.
 
 - **Live dictation** streams over xAI's WebSocket, with interim text in the preview. When you stop, it waits for xAI's final transcript. If the socket fails, the whole recording is uploaded once over REST.
 - **Files, meetings and the local API** use xAI's REST endpoint. Meetings get the final Grok transcript when the meeting's language is one Grok supports; a meeting in any other language is transcribed on your Mac by the local engine, as in upstream. Grok meetings run on the same meeting pipeline as upstream's local engine, using xAI's word timings, and speaker labels still come from the local diarizer. Live captions come from Grok too, over two streaming connections (your microphone and the other participants), so a Grok meeting sends its audio to xAI twice: once live for captions and once afterwards for the transcript.
 - **The same pipeline as every other engine.** Grok text goes through filler removal, Custom Dictionary, spoken punctuation, AI cleanup styles, history and typing, exactly like a local model. Custom Dictionary terms are also sent to xAI as keyterms, which helps with names.
 - **Two ways to sign in, chosen under the Grok row.** You can use the **xAI API key** saved under AI Providers (pay-as-you-go API billing), or your **Grok CLI session** (`~/.grok/auth.json`, read-only, refreshed with the `grok` CLI). FluidVoice Plus never switches between them on its own, so billing never changes silently.
-- **Failed dictations aren't lost.** The audio is kept in memory for 15 minutes behind a Retry / Dismiss panel. A successful retry of an ordinary dictation is cleaned up and saved to history, and typed into the field you had focused when you clicked Retry. If you have moved on, it is offered for copying instead.
-- **Languages:** Automatic, or one of the 38 languages xAI lists for its speech model.
+- **Failed dictations aren't lost.** The audio is kept in memory for 15 minutes behind a Retry / Dismiss panel. A successful retry of an ordinary dictation uses the original shortcut’s cleanup settings, is saved to history when enabled, and typed into the field you had focused when you clicked Retry. If you have moved on, it is offered for copying instead.
+- **Languages:** Dictation supports Automatic and 38 explicit languages. Meeting setup and Redo transcript offer all 38 while Grok is selected, along with the local fallback languages. Pronunciation training stays local.
 
 How it is built, which upstream files it touches, and the deferred work are in [docs/grok-stt/REIMPLEMENTATION.md](../docs/grok-stt/REIMPLEMENTATION.md).
 
@@ -41,12 +41,9 @@ The app includes a Metal shader, so Xcode needs its Metal Toolchain component. I
 
 For a Debug build with full diagnostic logging, use the upstream `./build.sh`. It produces a separate "FluidVoice Debug" app.
 
-## Branches
+## Stable base
 
-- **`plus`** (the default branch): upstream plus the Grok Speech work. FluidVoice Plus is built from this branch.
-- **`main`**: an exact mirror of upstream `main`, with no fork changes, so it always fast-forwards.
-
-Each upstream release is picked up by fast-forwarding `main` and rebasing `plus` onto it. The Grok work lives almost entirely in new files, and it touches upstream code in only a handful of small hooks, so rebases stay cheap.
+The Plus changes on `main` are based on upstream FluidVoice **v1.6.15**. The original `plus` branch contains the earlier v1.6.13-based implementation. For future updates, use the upstream release tag as the base and review the Plus changes against it before merging into this fork's `main`.
 
 ## License
 

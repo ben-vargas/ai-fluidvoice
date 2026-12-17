@@ -5,7 +5,7 @@ nonisolated protocol GrokCLIBinaryLocating: Sendable {
 }
 
 /// Find `grok` without GUI PATH. Never returns a bare `"grok"` executable name.
-nonisolated struct GrokCLIBinaryLocator: GrokCLIBinaryLocating, Sendable {
+nonisolated struct GrokCLIBinaryLocator: GrokCLIBinaryLocating {
     var fileSystem: any GrokSTTFileReading
     var homeDirectory: @Sendable () -> URL
     var userOverride: @Sendable () -> String?

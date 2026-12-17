@@ -1,6 +1,6 @@
 import Foundation
 
-nonisolated struct GrokCLIProcessRequest: Equatable, Sendable {
+nonisolated struct GrokCLIProcessRequest: Equatable {
     var executable: URL
     var arguments: [String]
     var environment: [String: String]

@@ -8,7 +8,7 @@ import Foundation
 /// each poll sends only the samples the socket has not seen and returns the
 /// socket's assembled transcript, so no ASRService audio plumbing is Grok-specific.
 actor GrokSTTDictationController {
-    struct Configuration: Sendable, Equatable {
+    struct Configuration: Equatable {
         var languageCode: String?
         var keyterms: [String]
     }

@@ -1,13 +1,13 @@
 import CryptoKit
 import Foundation
 
-nonisolated enum GrokSTTCredentialSource: String, Sendable, Equatable {
+nonisolated enum GrokSTTCredentialSource: String, Equatable {
     case apiKey
     case grokCLISession
     // Future B: case grokDeviceFlow
 }
 
-nonisolated struct GrokSTTCredential: Sendable, Equatable {
+nonisolated struct GrokSTTCredential: Equatable {
     let bearer: String
     let source: GrokSTTCredentialSource
     let expiresAt: Date?
@@ -40,7 +40,9 @@ nonisolated struct GrokSTTCredential: Sendable, Equatable {
 }
 
 nonisolated extension GrokSTTCredential: CustomStringConvertible, CustomDebugStringConvertible {
-    var description: String { self.debugDescription }
+    var description: String {
+        self.debugDescription
+    }
 
     var debugDescription: String {
         "GrokSTTCredential(source: \(self.source.rawValue), expiresAt: \(String(describing: self.expiresAt)), accountLabel: \(self.accountLabel ?? "nil"))"

@@ -1,6 +1,6 @@
 import Foundation
 
-nonisolated enum GrokSTTWebSocketMessage: Sendable, Equatable {
+nonisolated enum GrokSTTWebSocketMessage: Equatable {
     case text(String)
     case data(Data)
 }
