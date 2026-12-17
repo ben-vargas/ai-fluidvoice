@@ -23,6 +23,7 @@ final class GrokSTTRetryCenter {
         let configuration: GrokSTTDictationController.Configuration
         /// Set by ContentView once it knows the failed recording was an ordinary dictation.
         var isPlainDictation = false
+        var stopSnapshot: DictationStopSnapshot?
     }
 
     /// Finishes a recovered dictation through ContentView's reprocess path. ContentView installs it.
@@ -111,9 +112,10 @@ final class GrokSTTRetryCenter {
     /// ContentView reports what the recording that just came back empty was. Only an ordinary
     /// dictation may be typed after a retry: the normal route, not an Edit or Command capture,
     /// not a prompt test (even one whose editor has since closed), and not cancelled with Escape.
-    func noteEmptyResult(isNormalRoute: Bool, wasEdit: Bool, wasCommand: Bool, wasPromptTest: Bool, wasCancelled: Bool) {
+    func noteEmptyResult(isNormalRoute: Bool, wasEdit: Bool, wasCommand: Bool, wasPromptTest: Bool, wasCancelled: Bool, stopSnapshot: DictationStopSnapshot? = nil) {
         guard isNormalRoute, !wasEdit, !wasCommand, !wasPromptTest, !wasCancelled else { return }
         self.pending?.isPlainDictation = true
+        self.pending?.stopSnapshot = stopSnapshot?.forGrokRetry
     }
 
     /// Every recording, on any engine, takes over from an older failure: its audio, a retry in
@@ -147,7 +149,7 @@ final class GrokSTTRetryCenter {
             let outcome: Result<String, GrokSTTError>
             do {
                 guard let transcribe = self?.transcribe else { return }
-                outcome = .success(try await transcribe(pending.samples, pending.configuration))
+                outcome = try .success(await transcribe(pending.samples, pending.configuration))
             } catch {
                 outcome = .failure(error as? GrokSTTError ?? GrokSTTTransportErrorMapper.map(error))
             }
@@ -155,7 +157,7 @@ final class GrokSTTRetryCenter {
             self.retryTask = nil
             switch outcome {
             case let .success(text):
-                self.finishRecovered(text, isPlainDictation: pending.isPlainDictation, focus: focus)
+                self.finishRecovered(text, pending: pending, focus: focus)
             case .failure(.emptyTranscript), .failure(.invalidAudio):
                 self.clear()
             case let .failure(failure):
@@ -166,6 +168,7 @@ final class GrokSTTRetryCenter {
                     configuration: pending.configuration,
                     isPlainDictation: pending.isPlainDictation
                 )
+                self.pending?.stopSnapshot = pending.stopSnapshot
             }
         }
     }
@@ -173,7 +176,7 @@ final class GrokSTTRetryCenter {
     /// Applies the same local cleanup ASRService gives a normal dictation. An ordinary dictation
     /// then finishes through ContentView; anything else is shown with a Copy button. The audio
     /// is no longer needed once the text exists.
-    private func finishRecovered(_ rawText: String, isPlainDictation: Bool, focus: TypingService.CapturedFocusTarget?) {
+    private func finishRecovered(_ rawText: String, pending: Pending, focus: TypingService.CapturedFocusTarget?) {
         let cleaned = ASRService.applySpokenPunctuationFormatting(
             ASRService.applyCustomDictionary(ASRService.removeFillerWords(rawText))
         ).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -181,7 +184,7 @@ final class GrokSTTRetryCenter {
             self.clear()
             return
         }
-        guard isPlainDictation, let deliver = self.deliverRecoveredDictation else {
+        guard pending.isPlainDictation, let deliver = self.deliverRecoveredDictation else {
             self.offerForCopy(cleaned)
             return
         }
@@ -190,6 +193,7 @@ final class GrokSTTRetryCenter {
         let id = UUID()
         self.activeDeliveryID = id
         let delivery = GrokSTTRecoveredDelivery(
+            stopSnapshot: pending.stopSnapshot,
             isCurrent: { [weak self] in self?.activeDeliveryID == id },
             isFieldFocused: { [isFocusActive] in focus.map(isFocusActive) ?? false },
             onLostFocus: { [weak self] finalText in
@@ -446,6 +450,7 @@ final class GrokSTTRecoveredDelivery {
         case abandon
     }
 
+    let stopSnapshot: DictationStopSnapshot?
     private let isCurrent: () -> Bool
     private let isFieldFocused: () -> Bool
     private let onLostFocus: (String) -> Void
@@ -454,7 +459,8 @@ final class GrokSTTRecoveredDelivery {
     private var lostFocus = false
     private(set) var hasTyped = false
 
-    init(isCurrent: @escaping () -> Bool, isFieldFocused: @escaping () -> Bool, onLostFocus: @escaping (String) -> Void) {
+    init(stopSnapshot: DictationStopSnapshot? = nil, isCurrent: @escaping () -> Bool, isFieldFocused: @escaping () -> Bool, onLostFocus: @escaping (String) -> Void) {
+        self.stopSnapshot = stopSnapshot
         self.isCurrent = isCurrent
         self.isFieldFocused = isFieldFocused
         self.onLostFocus = onLostFocus
