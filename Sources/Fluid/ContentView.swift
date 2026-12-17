@@ -3279,7 +3279,8 @@ struct ContentView: View {
                 wasEdit: wasRewriteMode,
                 wasCommand: wasCommandMode,
                 wasPromptTest: promptTestSessionID != nil,
-                wasCancelled: self.cancelledOutputLifecycleID == expectedOverlayLifecycleID
+                wasCancelled: self.cancelledOutputLifecycleID == expectedOverlayLifecycleID,
+                stopSnapshot: stopSnapshot
             )
             if route == .normal, !wasRewriteMode, !wasCommandMode, !promptTest.isActive {
                 self.recordEmptyDictationPerformance(startedAt: pipelineStartedAt, asrMs: transcriptionDurationMilliseconds)
@@ -3462,10 +3463,7 @@ struct ContentView: View {
         // context captured at recording start, and the trailing space enables chaining.
         finalText = ASRService.applyContinuousDictationFormatting(finalText, precedingText: stopSnapshot?.precedingText ?? self.recordingPrecedingText)
         // The app's style comes after smart capitals, as on iPhone, and before dictionary casing restores names.
-        if let mode = stopSnapshot?.cleanupMode {
-            if mode.writesEmail { finalText = EmailSignOff.fill(finalText, name: MacUser.firstName) }
-            finalText = mode.textStyle.apply(to: finalText)
-        }
+        if let stopSnapshot { finalText = stopSnapshot.applyingCleanupStyle(to: finalText) }
         // Run after smart capitalization too: a continued sentence must not turn 5B into 5b.
         finalText = textNormalizer.normalize(finalText, phase: .afterCleanup)
         finalText = ASRService.applyCaseSensitiveDictionary(finalText, rules: finalDictionaryRules, initialRule: initialDictionaryRule)
@@ -4649,9 +4647,9 @@ struct ContentView: View {
         let textNormalizer = await DictationTextNormalizationService.shared.formatter(for: punctuationFormattedText)
         let normalizedTranscribedText = textNormalizer.normalize(punctuationFormattedText, phase: .beforeCleanup)
         var finalText = normalizedTranscribedText
-        let shouldUseAI = DictationAIPostProcessingGate.isConfigured(for: .primary, appBundleID: appInfo.bundleId)
+        let shouldUseAI = delivery.stopSnapshot?.usesAI ?? DictationAIPostProcessingGate.isConfigured(for: .primary, appBundleID: appInfo.bundleId)
         if shouldUseAI {
-            postProcessingModel = self.currentDictationAIModelInfo(
+            postProcessingModel = delivery.stopSnapshot?.route.model ?? self.currentDictationAIModelInfo(
                 dictationSlot: .primary,
                 appBundleID: appInfo.bundleId
             ).model
@@ -4659,7 +4657,8 @@ struct ContentView: View {
             do {
                 let result = try await self.processTextWithAIMetrics(
                     normalizedTranscribedText,
-                    dictationSlot: .primary
+                    dictationSlot: .primary,
+                    stopSnapshot: delivery.stopSnapshot
                 )
                 finalText = result.text
                 aiTokensPerSecond = result.tokensPerSecond
@@ -4689,6 +4688,7 @@ struct ContentView: View {
             ? TypingService.textBeforeCursorInFocusedField()
             : ""
         finalText = ASRService.applyContinuousDictationFormatting(finalText, precedingText: precedingText)
+        if let snapshot = delivery.stopSnapshot { finalText = snapshot.applyingCleanupStyle(to: finalText) }
         finalText = textNormalizer.normalize(finalText, phase: .afterCleanup)
         finalText = ASRService.applyCaseSensitiveDictionary(finalText, rules: finalDictionaryRules, initialRule: initialDictionaryRule)
         finalText = ASRService.applyTerminalLiteralAutocompleteSpacing(

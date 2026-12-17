@@ -1,5 +1,5 @@
-@testable import FluidVoice_Debug
 import ApplicationServices
+@testable import FluidVoice_Debug
 import Foundation
 import XCTest
 
@@ -375,6 +375,29 @@ final class GrokSTTRetryCenterTests: XCTestCase {
         for _ in 0..<10 { await Task.yield() }
     }
 
+    func testRetryPreservesTheSecondaryCleanupDecisionWithoutKeepingFieldText() async {
+        let reprocess = Reprocess()
+        let center = self.makeCenter()
+        reprocess.install(on: center)
+        let snapshot = DictationStopSnapshot.capture(
+            target: nil,
+            appInfo: ("Editor", "com.example.editor", ""),
+            slot: .secondary,
+            precedingText: "private field contents",
+            privateAIAvailable: false
+        )
+        center.retain(samples: self.samples, error: .timeout, configuration: self.configuration)
+        center.noteEmptyResult(isNormalRoute: true, wasEdit: false, wasCommand: false, wasPromptTest: false, wasCancelled: false, stopSnapshot: snapshot)
+        await self.retryAndSettle(center)
+        let recovered = reprocess.delivery?.stopSnapshot
+        XCTAssertEqual(recovered?.systemPrompt, snapshot.systemPrompt)
+        XCTAssertEqual(recovered?.route, snapshot.route)
+        XCTAssertEqual(recovered?.usesAI, snapshot.usesAI)
+        XCTAssertEqual(recovered?.precedingText, "")
+        XCTAssertNil(recovered?.typingContext)
+        XCTAssertNil(recovered?.target)
+    }
+
     func testRecoveredOrdinaryDictationIsTypedIntoTheFieldFromTheRetryClick() async {
         let reprocess = Reprocess()
         let center = self.makeCenter()
@@ -423,12 +446,19 @@ final class GrokSTTRetryCenterTests: XCTestCase {
     }
 
     func testOnlyAnOrdinaryUncancelledDictationIsEverMarked() {
-        let cases: [(normal: Bool, edit: Bool, command: Bool, promptTest: Bool, cancelled: Bool)] = [
-            (false, false, false, false, false), // history-only or onboarding route
-            (true, true, false, false, false), // Edit
-            (true, false, true, false, false), // Command
-            (true, false, false, true, false), // prompt test, even after its editor closed
-            (true, false, false, false, true), // Escape while the final transcript was pending
+        struct Scenario {
+            var normal = true
+            var edit = false
+            var command = false
+            var promptTest = false
+            var cancelled = false
+        }
+        let cases = [
+            Scenario(normal: false), // history-only or onboarding route
+            Scenario(edit: true), // Edit
+            Scenario(command: true), // Command
+            Scenario(promptTest: true), // prompt test, even after its editor closed
+            Scenario(cancelled: true), // Escape while the final transcript was pending
         ]
         for item in cases {
             let center = self.makeCenter()
