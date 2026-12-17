@@ -194,12 +194,14 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     }
 
     /// Model details edit only the provider’s language, independently of onboarding.
-    func activateSpeechModel(_ model: SettingsStore.SpeechModel, language: VoiceEngineLanguageRoute.LanguageBinding) {
+    func activateSpeechModel(_ model: SettingsStore.SpeechModel, language: VoiceEngineLanguageRoute.LanguageBinding, grokDraft: GrokCredentialDraft? = nil) {
         guard !self.areSpeechModelActionsBlocked else { return }
+        let updateSignIn = model == .grokSTT && grokDraft != nil
+        if updateSignIn { grokDraft?.apply(to: self.settings) }
         VoiceEngineLanguageCatalog.apply(language, to: self.settings)
         if model != self.settings.selectedSpeechModel {
             self.activateSpeechModel(model)
-        } else if !self.asr.isAsrReady {
+        } else if updateSignIn || !self.asr.isAsrReady {
             self.prepareSelectedSpeechModel()
         } else if case .appleSpeech = language {
             self.prepareSelectedSpeechModel()

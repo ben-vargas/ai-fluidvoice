@@ -23,6 +23,7 @@ struct SpeechModelPicker: View {
     @ObservedObject var settings: SettingsStore
     let memoryBytes: UInt64?
     let close: () -> Void
+    @State private var grokDraft: GrokCredentialDraft?
     @State private var grokCLIStatus: GrokCLISessionStatus = .missing
     @State private var content: SpeechModelPickerContent?
     @State private var selectedModel: SettingsStore.SpeechModel
@@ -121,6 +122,12 @@ struct SpeechModelPicker: View {
             guard !Task.isCancelled else { return }
             self.content = SpeechModelPickerContent(languageID: language, memoryBytes: memory, activeModel: active)
         }
+        .onChange(of: self.selectedModel, initial: true) { _, model in
+            self.grokCLIStatus = .missing
+            if model == .grokSTT, self.grokDraft == nil {
+                self.grokDraft = GrokCredentialDraft(settings: self.settings)
+            }
+        }
         .task(id: self.selectedModel) {
             let model = self.selectedModel
             guard self.choices[model] == nil else { return }
@@ -167,8 +174,8 @@ struct SpeechModelPicker: View {
         )
         self.languageRow(model)
         FluidFactRow(label: "Words while you talk", value: model.supportsStreaming ? "Yes" : "No, they appear when you stop")
-        if model == .grokSTT {
-            GrokSTTCredentialsPanel(settings: self.settings, theme: self.theme) { status in
+        if model == .grokSTT, let draft = Binding(self.$grokDraft) {
+            GrokSTTCredentialsPanel(settings: self.settings, theme: self.theme, draft: draft) { status in
                 self.grokCLIStatus = status
             }
             .disabled(self.viewModel.areSpeechModelActionsBlocked)
@@ -248,16 +255,15 @@ struct SpeechModelPicker: View {
     }
 
     private func credentialsReady(for model: SettingsStore.SpeechModel) -> Bool {
-        if model == .grokSTT, self.settings.grokSTTAuthMode == .grokCLISession {
-            return self.grokCLIStatus.canAttemptSignIn
-        }
-        return GrokSTTCredentialsPanel.canActivate(model)
+        guard model == .grokSTT else { return true }
+        return self.grokDraft?.isReady(hasKey: GrokSTTSharedXAIKeyStore().hasAPIKey, cliStatus: self.grokCLIStatus) == true
     }
 
     @ViewBuilder
     private func footer(_ model: SettingsStore.SpeechModel) -> some View {
         let active = model == self.settings.selectedSpeechModel
         let installed = self.viewModel.isSpeechModelInstalled(model)
+        let changedCredentials = model == .grokSTT && self.grokDraft != GrokCredentialDraft(settings: self.settings)
         let sameLanguage = self.language == VoiceEngineLanguageCatalog.binding(for: model, settings: self.settings)
         if self.viewModel.downloadingModel == model {
             Text(self.downloadStatus)
@@ -290,7 +296,7 @@ struct SpeechModelPicker: View {
             Button("Done", action: self.close)
                 .fluidAction(size: .large)
                 .keyboardShortcut(.cancelAction)
-        } else if active && installed && sameLanguage && self.viewModel.asr.isAsrReady {
+        } else if active && installed && sameLanguage && !changedCredentials && self.viewModel.asr.isAsrReady {
             Spacer(minLength: 0)
             Button("Done", action: self.close)
                 .fluidAction(.primary, size: .large)
@@ -306,9 +312,11 @@ struct SpeechModelPicker: View {
             Button("Cancel", action: self.close)
                 .fluidAction(size: .large)
                 .keyboardShortcut(.cancelAction)
-            Button(installed ? (active && !sameLanguage ? "Apply language" : "Use this model") : "Download and use") {
+            let applyTitle = active && changedCredentials ? "Apply changes" : (active && !sameLanguage ? "Apply language" : "Use this model")
+            Button(installed ? applyTitle : "Download and use") {
                 if installed {
-                    self.viewModel.activateSpeechModel(model, language: self.language)
+                    guard self.credentialsReady(for: model), !self.viewModel.areSpeechModelActionsBlocked else { return }
+                    self.viewModel.activateSpeechModel(model, language: self.language, grokDraft: model == .grokSTT ? self.grokDraft : nil)
                     self.close()
                 } else if self.viewModel.installations.usesFastMode(for: model) {
                     self.fastModeOffer = self.viewModel.fastModeOffer(for: model)

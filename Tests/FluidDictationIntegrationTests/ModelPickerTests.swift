@@ -89,6 +89,31 @@ final class ModelPickerTests: XCTestCase {
         XCTAssertTrue(VoiceEngineLanguageCatalog.routes(forLanguageID: "en", availableModels: [.grokSTT]).isEmpty)
     }
 
+    func testGrokPickerDoesNotChangeBillingOrCLIPathBeforeConfirmation() {
+        let settings = SettingsStore.shared
+        let defaults = UserDefaults.standard
+        let keys = [SettingsStore.grokSTTAuthModeDefaultsKey, SettingsStore.grokCLIBinaryPathDefaultsKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        settings.grokSTTAuthMode = .grokCLISession
+        settings.grokCLIBinaryPath = "/original/grok"
+        var draft = GrokCredentialDraft(settings: settings)
+        draft.cliPath = "/new/grok"
+        draft.mode = .apiKey
+        XCTAssertFalse(draft.isReady(hasKey: false, cliStatus: .available(email: nil, expired: false)))
+        XCTAssertTrue(draft.isReady(hasKey: true, cliStatus: .missing))
+        XCTAssertEqual(settings.grokSTTAuthMode, .grokCLISession)
+        XCTAssertEqual(settings.grokCLIBinaryPath, "/original/grok")
+        draft.apply(to: settings)
+        XCTAssertEqual(settings.grokSTTAuthMode, .apiKey)
+        XCTAssertEqual(settings.grokCLIBinaryPath, "/original/grok")
+        draft.mode = .grokCLISession
+        XCTAssertFalse(draft.isReady(hasKey: true, cliStatus: .empty))
+        draft.apply(to: settings)
+        XCTAssertEqual(settings.grokSTTAuthMode, .grokCLISession)
+        XCTAssertEqual(settings.grokCLIBinaryPath, "/new/grok")
+    }
+
     func testGrokNeedsAReadableSignInBeforeActivationButCanRefreshExpiredEntries() {
         for status in [GrokCLISessionStatus.missing, .unreadable, .empty, .parseFailed] {
             XCTAssertFalse(status.canAttemptSignIn)
