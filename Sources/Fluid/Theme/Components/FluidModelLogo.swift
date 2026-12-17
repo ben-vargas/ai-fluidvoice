@@ -66,7 +66,7 @@ struct FluidModelLogo: View {
         case let .speech(model):
             let brand = model.brandName.lowercased()
             // Keep these provider marks on a light background in both appearances.
-            if brand.contains("nvidia") || brand.contains("openai") || brand.contains("whisper") || brand.contains("qwen") {
+            if model == .grokSTT || brand.contains("nvidia") || brand.contains("openai") || brand.contains("whisper") || brand.contains("qwen") {
                 return Color(red: 0.97, green: 0.97, blue: 0.97)
             }
             if brand.contains("apple") || model.usesAppleLogo {
@@ -79,6 +79,7 @@ struct FluidModelLogo: View {
 
     private static func imageName(for model: SettingsStore.SpeechModel) -> String? {
         let brand = model.brandName.lowercased()
+        if model == .grokSTT { return "Provider_xAI" }
         if brand.contains("nvidia") { return "Provider_NVIDIA" }
         if brand.contains("cohere") { return "Provider_Cohere" }
         // Official organization mark from https://github.com/QwenLM.

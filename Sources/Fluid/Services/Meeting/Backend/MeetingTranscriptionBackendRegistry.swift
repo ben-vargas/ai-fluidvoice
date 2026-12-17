@@ -30,6 +30,12 @@ final class MeetingTranscriptionBackendRegistry {
         registry.register(.parakeetNemotron) { context in
             MeetingParakeetNemotronBackend(runtimeFactory: context.parakeetNemotronRuntimeFactory)
         }
+        registry.register(.grokSTT) { context in
+            GrokMeetingTranscriptionBackend(legacyExecutor: context.legacyExecutor)
+        }
+        registry.register(.grokSTTNemotron) { context in
+            GrokMeetingNemotronBackend(localRuntimeFactory: context.parakeetNemotronRuntimeFactory)
+        }
         return registry
     }
 

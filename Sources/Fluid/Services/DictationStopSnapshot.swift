@@ -10,6 +10,7 @@ struct DictationStopSnapshot {
 
     private(set) var target: TypingService.RecordingTargetContext?
     private(set) var appInfo: (name: String, bundleId: String, windowTitle: String)
+    let shortcutSlot: SettingsStore.DictationShortcutSlot
     let route: DictationProviderRoute
     let overlayLabel: String
     let usesAI: Bool
@@ -24,6 +25,23 @@ struct DictationStopSnapshot {
     /// The app's cleanup mode at stop, so a settings change mid-dictation applies from the next one. nil when
     /// your own prompt, an AI provider's style or cleanup turned off decides this dictation instead.
     let cleanupMode: CleanupMode?
+
+    /// A retry keeps the original shortcut and cleanup decisions, but never the old field,
+    /// its text or the screen capture. Delivery gets a fresh target when Retry is clicked.
+    var forGrokRetry: Self {
+        var snapshot = self
+        snapshot.target = nil
+        snapshot.appInfo.windowTitle = ""
+        snapshot.precedingText = ""
+        snapshot.typingContext = nil
+        return snapshot
+    }
+
+    func applyingCleanupStyle(to text: String) -> String {
+        guard let mode = self.cleanupMode else { return text }
+        let signed = mode.writesEmail ? EmailSignOff.fill(text, name: MacUser.firstName) : text
+        return mode.textStyle.apply(to: signed)
+    }
 
     /// What Fluid Intelligence reads for this dictation; nil is its normal style.
     var fluidIntelligenceStyle: String? {
@@ -117,6 +135,7 @@ struct DictationStopSnapshot {
         return Self(
             target: target,
             appInfo: appInfo,
+            shortcutSlot: slot,
             route: route,
             overlayLabel: label,
             usesAI: target != nil && DictationAIPostProcessingGate.isProviderConfigured(

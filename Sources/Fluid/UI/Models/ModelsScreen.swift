@@ -28,6 +28,8 @@ struct ModelsScreen: View {
     @ObservedObject private var settings = SettingsStore.shared
 
     @State private var openPicker: Picker?
+    @State private var cliStatus: GrokCLISessionStatus?
+    @State private var signInCheck = UUID()
     @State private var memoryBytes: UInt64?
     @State private var recommendedCleanupModelID: String?
     @State private var selectedCleanupFiles: PrivateAIModelFiles?
@@ -95,6 +97,17 @@ struct ModelsScreen: View {
                 .help("Manage cleanup models")
                 .accessibilityLabel("Manage cleanup models")
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            self.signInCheck = UUID()
+        }
+        .task(id: self.signInCheck) {
+            guard self.settings.selectedSpeechModel == .grokSTT, self.settings.grokSTTAuthMode == .grokCLISession else {
+                self.cliStatus = nil
+                return
+            }
+            let status = await Task.detached { GrokCLIAuthStore().sessionStatus() }.value
+            if !Task.isCancelled { self.cliStatus = status }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .openScreenContextSettings)) { _ in
             self.openPicker = nil
         }
@@ -122,6 +135,7 @@ struct ModelsScreen: View {
             switch picker {
             case .speech:
                 SpeechModelPicker(viewModel: self.speech, settings: self.settings, memoryBytes: self.memoryBytes) {
+                    self.signInCheck = UUID()
                     self.openPicker = nil
                 }
             case let .cleanup(content, managing):
@@ -206,7 +220,7 @@ struct ModelsScreen: View {
             symbol: .logo(.speech(self.settings.selectedSpeechModel)),
             title: "Speech model",
             detail: self.settings.selectedSpeechModel.humanReadableName,
-            placement: self.usesAppleServers ? .mayUseAppleServers : .onDevice,
+            placement: self.speechPlacement,
             status: self.speechStatus,
             actionTitle: "Change",
             info: self.speechInfo
@@ -237,9 +251,8 @@ struct ModelsScreen: View {
         }
     }
 
-    /// Apple's older speech engine may send audio to Apple; every other speech model runs here.
-    private var usesAppleServers: Bool {
-        self.settings.selectedSpeechModel == .appleSpeech
+    private var speechPlacement: ModelPlacement {
+        .speech(self.settings.selectedSpeechModel)
     }
 
     private var speechInfo: ModelsCardInfo {
@@ -248,9 +261,7 @@ struct ModelsScreen: View {
             heading: "Writes down what you say",
             lines: [
                 "Hears you and types each word as you speak.",
-                self.usesAppleServers
-                    ? "Apple may process your audio on its servers. Change it to switch language."
-                    : "Runs on this Mac, even offline. Change it to switch language.",
+                self.speechPlacement.speechDescription,
             ]
         )
     }
@@ -336,7 +347,15 @@ struct ModelsScreen: View {
             case .cancelling: return "Cancelling…"
             }
         }
-        return self.speech.isPreparingSelectedModel ? "Preparing…" : nil
+        if self.speech.isPreparingSelectedModel { return "Preparing…" }
+        if self.settings.selectedSpeechModel == .grokSTT {
+            if self.settings.grokSTTAuthMode == .grokCLISession, let status = self.cliStatus {
+                if case .available(_, expired: true) = status { return "CLI session expired · will try to refresh" }
+                return status.canAttemptSignIn ? nil : "Sign-in required"
+            }
+            if !GrokSTTCredentialsPanel.canActivate(.grokSTT) { return "Sign-in required" }
+        }
+        return nil
     }
 
     private var isCleanupActive: Bool {
@@ -379,24 +398,39 @@ struct ModelsScreen: View {
     }
 }
 
+/// Where a model runs, beside the card's title.
+enum ModelPlacement {
+    case onDevice
+    case mayUseAppleServers
+    case xai
+
+    static func speech(_ model: SettingsStore.SpeechModel) -> Self {
+        if model.isCloudEngine { return .xai }
+        return model == .appleSpeech ? .mayUseAppleServers : .onDevice
+    }
+
+    var speechDescription: String {
+        switch self {
+        case .onDevice: "Runs on this Mac, even offline. Change it to switch language."
+        case .mayUseAppleServers: "Apple may process your audio on its servers. Change it to switch language."
+        case .xai: GrokSTTSettingsCopy.cardDescription
+        }
+    }
+
+    var text: String {
+        switch self {
+        case .onDevice: "On device"
+        case .mayUseAppleServers: "May use Apple servers"
+        case .xai: "Cloud · xAI"
+        }
+    }
+}
+
 private struct ModelsCard: View {
     /// A model shows its maker's logo; a settings page shows a symbol.
     enum Symbol {
         case logo(FluidModelLogo.Mark)
         case glyph(String)
-    }
-
-    /// Where a model runs, beside the card's title.
-    enum Placement {
-        case onDevice
-        case mayUseAppleServers
-
-        var text: String {
-            switch self {
-            case .onDevice: "On device"
-            case .mayUseAppleServers: "May use Apple servers"
-            }
-        }
     }
 
     @Environment(\.theme) private var theme
@@ -405,7 +439,7 @@ private struct ModelsCard: View {
     let title: String
     /// The model in use, or what the page behind the card holds.
     let detail: String
-    var placement: Placement?
+    var placement: ModelPlacement?
     /// Shown only when the model is not simply working.
     let status: String?
     let actionTitle: String?

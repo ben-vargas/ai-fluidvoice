@@ -151,6 +151,8 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
             models = models.filter { $0.provider == .openai }
         case .qwen:
             models = models.filter { $0.provider == .qwen }
+        case .xai:
+            models = models.filter { $0.provider == .xai }
         }
 
         if self.englishOnlyFilter {
@@ -192,12 +194,14 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     }
 
     /// Model details edit only the provider’s language, independently of onboarding.
-    func activateSpeechModel(_ model: SettingsStore.SpeechModel, language: VoiceEngineLanguageRoute.LanguageBinding) {
+    func activateSpeechModel(_ model: SettingsStore.SpeechModel, language: VoiceEngineLanguageRoute.LanguageBinding, grokDraft: GrokCredentialDraft? = nil) {
         guard !self.areSpeechModelActionsBlocked else { return }
+        let updateSignIn = model == .grokSTT && grokDraft != nil
+        if updateSignIn { grokDraft?.apply(to: self.settings) }
         VoiceEngineLanguageCatalog.apply(language, to: self.settings)
         if model != self.settings.selectedSpeechModel {
             self.activateSpeechModel(model)
-        } else if !self.asr.isAsrReady {
+        } else if updateSignIn || !self.asr.isAsrReady {
             self.prepareSelectedSpeechModel()
         } else if case .appleSpeech = language {
             self.prepareSelectedSpeechModel()
@@ -421,6 +425,8 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
             return "Nemotron 3.5 Multilingual is slower but more accurate. Supports around 40 languages with auto or manual language selection. Best on Apple Silicon with 8GB+ RAM."
         case .nemotronStreaming, .nemotronStreaming320:
             return "Nemotron Speech 3.5 Streaming Capable uses NVIDIA's streaming CoreML pipeline. Supports around 40 languages with auto or manual language selection."
+        case .grokSTT:
+            return GrokSTTSettingsCopy.cardDescription
         default:
             return "Whisper models support 99 languages and work on any Mac."
         }

@@ -64,11 +64,16 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         // The pinned meeting provider policy rejects unsupported requested options explicitly
         // (plan §5): no coercion of another model or feature into this backend.
         _ = try MeetingProviderOptions.resolve(request.configuration)
+        return try self.planDiarization(request, descriptor: self.descriptor)
+    }
+
+    /// Shared with hosted speech after each backend validates its own ASR requirements.
+    func planDiarization(_ request: MeetingBackendRequest, descriptor: MeetingBackendDescriptor) throws -> MeetingBackendPlan {
         // Model readiness is a precondition of planning; execute performs no downloads.
         let artifact = try self.modelLocator.locate()
-        let plan = MeetingBackendPlan(request: request, descriptor: self.descriptor)
+        let plan = MeetingBackendPlan(request: request, descriptor: descriptor)
         guard !plan.trackKindsByID.isEmpty else {
-            throw MeetingBackendError.unsupportedTrackTopology(backend: self.descriptor.id)
+            throw MeetingBackendError.unsupportedTrackTopology(backend: descriptor.id)
         }
         self.plannedArtifact = (request.attemptID, artifact)
         return plan

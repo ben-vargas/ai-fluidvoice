@@ -251,6 +251,8 @@ struct ContentView: View {
     private struct PendingAIReprocess {
         let text: String
         let initialDictionaryRule: DictionaryReplacementRule?
+        /// Retain only the shortcut so a later cleanup attempt reads current credentials.
+        var shortcutSlot: SettingsStore.DictationShortcutSlot = .primary
     }
 
     @State private var pendingAIReprocess: PendingAIReprocess?
@@ -3274,6 +3276,14 @@ struct ContentView: View {
                     AnalyticsService.shared.recordOnboardingTryoutAttemptResult(outcome: .empty)
                 }
             }
+            GrokSTTRetryCenter.shared.noteEmptyResult(
+                isNormalRoute: route == .normal,
+                wasEdit: wasRewriteMode,
+                wasCommand: wasCommandMode,
+                wasPromptTest: promptTestSessionID != nil,
+                wasCancelled: self.cancelledOutputLifecycleID == expectedOverlayLifecycleID,
+                stopSnapshot: stopSnapshot
+            )
             if route == .normal, !wasRewriteMode, !wasCommandMode, !promptTest.isActive {
                 self.recordEmptyDictationPerformance(startedAt: pipelineStartedAt, asrMs: transcriptionDurationMilliseconds)
             }
@@ -3455,10 +3465,7 @@ struct ContentView: View {
         // context captured at recording start, and the trailing space enables chaining.
         finalText = ASRService.applyContinuousDictationFormatting(finalText, precedingText: stopSnapshot?.precedingText ?? self.recordingPrecedingText)
         // The app's style comes after smart capitals, as on iPhone, and before dictionary casing restores names.
-        if let mode = stopSnapshot?.cleanupMode {
-            if mode.writesEmail { finalText = EmailSignOff.fill(finalText, name: MacUser.firstName) }
-            finalText = mode.textStyle.apply(to: finalText)
-        }
+        if let stopSnapshot { finalText = stopSnapshot.applyingCleanupStyle(to: finalText) }
         // Run after smart capitalization too: a continued sentence must not turn 5B into 5b.
         finalText = textNormalizer.normalize(finalText, phase: .afterCleanup)
         finalText = ASRService.applyCaseSensitiveDictionary(finalText, rules: finalDictionaryRules, initialRule: initialDictionaryRule)
@@ -4278,7 +4285,11 @@ struct ContentView: View {
         {
             DebugLogger.shared.info("Actions: Reprocessing pending failed dictation", source: "ContentView")
             Task { @MainActor in
-                await self.reprocessDictationText(pending.text.trimmingCharacters(in: .whitespacesAndNewlines), initialDictionaryRule: pending.initialDictionaryRule)
+                await self.reprocessDictationText(
+                    pending.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                    initialDictionaryRule: pending.initialDictionaryRule,
+                    shortcutSlot: pending.shortcutSlot
+                )
             }
             return
         }
@@ -4606,7 +4617,14 @@ struct ContentView: View {
         }
     }
 
-    private func reprocessDictationText(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule? = nil) async {
+    private func reprocessDictationText(
+        _ transcribedText: String,
+        initialDictionaryRule: DictionaryReplacementRule? = nil,
+        shortcutSlot: SettingsStore.DictationShortcutSlot = .primary,
+        delivery recoveredDelivery: GrokSTTRecoveredDelivery? = nil
+    ) async {
+        let delivery = recoveredDelivery ?? .unrestricted
+        let cleanupSlot = delivery.stopSnapshot?.shortcutSlot ?? shortcutSlot
         // If live recording is still active, stop it first so reprocess does not
         // leave ASR running in the background (which causes the next hotkey press
         // to behave like a stop instead of start).
@@ -4637,17 +4655,18 @@ struct ContentView: View {
         let textNormalizer = await DictationTextNormalizationService.shared.formatter(for: punctuationFormattedText)
         let normalizedTranscribedText = textNormalizer.normalize(punctuationFormattedText, phase: .beforeCleanup)
         var finalText = normalizedTranscribedText
-        let shouldUseAI = DictationAIPostProcessingGate.isConfigured(for: .primary, appBundleID: appInfo.bundleId)
+        let shouldUseAI = delivery.stopSnapshot?.usesAI ?? DictationAIPostProcessingGate.isConfigured(for: cleanupSlot, appBundleID: appInfo.bundleId)
         if shouldUseAI {
-            postProcessingModel = self.currentDictationAIModelInfo(
-                dictationSlot: .primary,
+            postProcessingModel = delivery.stopSnapshot?.route.model ?? self.currentDictationAIModelInfo(
+                dictationSlot: cleanupSlot,
                 appBundleID: appInfo.bundleId
             ).model
             let postProcessingStart = ProcessInfo.processInfo.systemUptime
             do {
                 let result = try await self.processTextWithAIMetrics(
                     normalizedTranscribedText,
-                    dictationSlot: .primary
+                    dictationSlot: cleanupSlot,
+                    stopSnapshot: delivery.stopSnapshot
                 )
                 finalText = result.text
                 aiTokensPerSecond = result.tokensPerSecond
@@ -4677,6 +4696,7 @@ struct ContentView: View {
             ? TypingService.textBeforeCursorInFocusedField()
             : ""
         finalText = ASRService.applyContinuousDictationFormatting(finalText, precedingText: precedingText)
+        if let snapshot = delivery.stopSnapshot { finalText = snapshot.applyingCleanupStyle(to: finalText) }
         finalText = textNormalizer.normalize(finalText, phase: .afterCleanup)
         finalText = ASRService.applyCaseSensitiveDictionary(finalText, rules: finalDictionaryRules, initialRule: initialDictionaryRule)
         finalText = ASRService.applyTerminalLiteralAutocompleteSpacing(
@@ -4685,7 +4705,8 @@ struct ContentView: View {
             bundleID: appInfo.bundleId,
             windowTitle: appInfo.windowTitle
         )
-        self.recordingPrecedingText = ""
+        // A newer recording has saved its own context here by now.
+        if !delivery.isSuperseded { self.recordingPrecedingText = "" }
         let outputPlan = ASRService.makeDictationLiteralOutputPlan(
             for: finalText,
             appName: appInfo.name,
@@ -4714,17 +4735,23 @@ struct ContentView: View {
             self.pendingAIReprocess = nil
         }
 
+        let deliveryDecision = delivery.decision(for: finalText)
+        if deliveryDecision == .abandon { return }
+        let isOutputValid: @MainActor () -> Bool = { delivery.allowsOutput(finalText) }
+
         let targetContext = TypingService.captureRecordingTargetContext()
         NotchContentState.shared.recordingTargetContext = targetContext
         NotchContentState.shared.recordingTargetPID = targetContext?.pid
 
         let frontmostApp = NSWorkspace.shared.frontmostApplication
         let isFluidFrontmost = frontmostApp?.bundleIdentifier?.contains("fluid") == true
-        let shouldTypeExternally = !isFluidFrontmost || self.isTranscriptionFocused == false
+        let shouldTypeExternally = deliveryDecision == .type && (!isFluidFrontmost || self.isTranscriptionFocused == false)
         if shouldTypeExternally {
             let typingTarget = self.resolveTypingTargetPID()
             if typingTarget.shouldRestoreOriginalFocus {
-                guard await self.prepareRecordingTargetForDelivery(finalText, keepBackup: SettingsStore.shared.copyTranscriptionToClipboard) else {
+                let keepBackup = SettingsStore.shared.copyTranscriptionToClipboard
+                // A delivery that stopped being valid is not a failed restore; typing below declines it.
+                guard await self.prepareRecordingTargetForDelivery(finalText, keepBackup: keepBackup, isOutputValid: isOutputValid) || !isOutputValid() else {
                     self.showTextDeliveryFailure(.targetRestoreFailed, transcript: finalText)
                     return
                 }
@@ -4732,19 +4759,22 @@ struct ContentView: View {
             let result = await self.asr.typeOutputPlanToActiveField(
                 outputPlan,
                 preferredTargetPID: typingTarget.pid,
-                preserveTranscriptOnClipboard: SettingsStore.shared.copyTranscriptionToClipboard
+                preserveTranscriptOnClipboard: SettingsStore.shared.copyTranscriptionToClipboard,
+                isOutputValid: isOutputValid
             )
             if case let .recoverableFailure(failure) = result {
                 self.showTextDeliveryFailure(failure, transcript: finalText)
                 return
             }
+            if result == .commandPosted { delivery.didType() }
         } else {
             await PasteDeliveryCoordinator.shared.copyBackup(finalText, enabled: SettingsStore.shared.copyTranscriptionToClipboard)
         }
+        if delivery.isSuperseded { return }
 
         NotchOverlayManager.shared.updateTranscriptionText("")
         if shouldShowAIProcessingFailure {
-            self.pendingAIReprocess = .init(text: transcribedText, initialDictionaryRule: initialDictionaryRule)
+            self.pendingAIReprocess = .init(text: transcribedText, initialDictionaryRule: initialDictionaryRule, shortcutSlot: cleanupSlot)
             NotchContentState.shared.showAIProcessingFailure()
             self.menuBarManager.finishProcessingKeepingOverlayVisible()
             if let aiFallbackNotificationError {
@@ -5409,6 +5439,16 @@ struct ContentView: View {
         }
         NotchContentState.shared.onReprocessLastRequested = {
             self.reprocessLastDictation()
+        }
+        GrokSTTRetryCenter.shared.deliverRecoveredDictation = { text, delivery in
+            // Reprocess stops a running capture, so it must never start under one.
+            guard !self.asr.isRunningOrStarting else { return GrokSTTRetryCenter.shared.offerForCopy(text) }
+            let lifecycle = self.overlayLifecycleID
+            await self.reprocessDictationText(text, delivery: delivery.restricted(
+                supersededWhen: { self.overlayLifecycleID != lifecycle },
+                // Escape clears the mode this reprocess sets.
+                cancelledWhen: { self.activeRecordingMode != .dictate }
+            ))
         }
         NotchContentState.shared.onCopyLastRequested = {
             self.copyLastDictationFromHistory()

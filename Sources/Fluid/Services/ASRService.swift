@@ -1104,6 +1104,7 @@ final class ASRService: ObservableObject {
     private var nemotronProviders: [NemotronProvider.Mode: NemotronProvider] = [:]
     private var whisperProvider: WhisperProvider?
     private var appleSpeechProvider: AppleSpeechProvider?
+    private var grokSTTProvider: GrokSTTProvider?
     /// Stored as Any? because @available cannot be applied to stored properties
     private var _appleSpeechAnalyzerProvider: Any?
 
@@ -1220,6 +1221,7 @@ final class ASRService: ObservableObject {
         self.whisperProvider = nil
         self.appleSpeechProvider = nil
         self._appleSpeechAnalyzerProvider = nil
+        self.grokSTTProvider = nil
         self.isAsrReady = false
         self.isLoadingModel = false
         self.isDownloadingModel = false
@@ -1256,6 +1258,8 @@ final class ASRService: ObservableObject {
             return self.getNemotronProvider(mode: model.nemotronProviderMode)
         case .qwen3Asr:
             return self.getFluidAudioProvider()
+        case .grokSTT:
+            return self.getGrokSTTProvider()
         default:
             return self.getWhisperProvider()
         }
@@ -1334,6 +1338,16 @@ final class ASRService: ObservableObject {
         return provider
     }
 
+    private func getGrokSTTProvider() -> GrokSTTProvider {
+        if let existing = self.grokSTTProvider {
+            return existing
+        }
+        let provider = GrokSTTProvider()
+        self.grokSTTProvider = provider
+        DebugLogger.shared.info("ASRService: Created Grok Speech provider", source: "ASRService")
+        return provider
+    }
+
     @available(macOS 26.0, *)
     private func getAppleSpeechAnalyzerProvider() -> AppleSpeechAnalyzerProvider {
         if let existing = _appleSpeechAnalyzerProvider as? AppleSpeechAnalyzerProvider {
@@ -1402,6 +1416,8 @@ final class ASRService: ObservableObject {
         case .qwen3Asr:
             // Qwen support removed; route legacy requests to Parakeet v3.
             return FluidAudioProvider(modelOverride: .parakeetTDT, configureWordBoosting: false)
+        case .grokSTT:
+            return GrokSTTProvider()
         default:
             // Whisper models - create provider with specific model override
             return WhisperProvider(modelOverride: model)
@@ -1617,6 +1633,7 @@ final class ASRService: ObservableObject {
         self.whisperProvider = nil
         self.appleSpeechProvider = nil
         self._appleSpeechAnalyzerProvider = nil
+        self.grokSTTProvider = nil
 
         // CRITICAL FIX: Check if the NEW model's files exist on disk
         // This prevents UI from showing "Download" when model is already downloaded
@@ -3018,6 +3035,7 @@ final class ASRService: ObservableObject {
         self.benchmarkCompletedStreamingChunks = 0
         self.benchmarkLastChunkSampleCount = 0
         (self.transcriptionProvider as? FluidAudioProvider)?.resetStreamingPreviewCache()
+        GrokSTTRetryCenter.shared.recordingWillStart()
         self.audioCapturePipeline.setRecordingEnabled(
             true,
             sessionID: captureSessionID,
@@ -3229,6 +3247,9 @@ final class ASRService: ObservableObject {
                 startAttempt += 1
             }
             self.isDictionaryTrainingCaptureActive = forDictionaryTraining
+            if !forDictionaryTraining {
+                (self.transcriptionProvider as? LiveSessionTranscriptionProvider)?.recordingSessionWillStart()
+            }
             self.isRunning = true
             DebugLogger.shared.info(
                 "✅ Audio capture running after first PCM (session=\(captureSessionID))",
@@ -3625,6 +3646,8 @@ final class ASRService: ObservableObject {
             self.publishStoppedState(for: stoppingSessionID)
             self.finishDeferredStopUIInvalidation()
             if self.benchmarkSessionID == stoppingSessionID {
+                // Silence and empty captures may skip transcribeFinal entirely.
+                self.grokSTTProvider?.recordingSessionDidCancel()
                 self.isStoppingFinalTranscription = false
             }
         }
@@ -4316,6 +4339,8 @@ final class ASRService: ObservableObject {
         await self.transcriptionExecutor.cancelAndAwaitPending()
 
         guard self.activeActivityLease == lease else { throw CancellationError() }
+        self.grokSTTProvider?.recordingSessionDidCancel()
+        self.grokSTTProvider = nil
         self.fluidAudioProvider = nil
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
@@ -4515,6 +4540,7 @@ final class ASRService: ObservableObject {
             }
         }
         self.stopStreamingScheduler(sessionID: stoppingSessionID)
+        (self.transcriptionProvider as? LiveSessionTranscriptionProvider)?.recordingSessionDidCancel()
         defer {
             self.applyPendingParakeetVocabularyReloadIfNeeded()
             self.isDictionaryTrainingCaptureActive = false

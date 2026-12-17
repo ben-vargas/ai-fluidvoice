@@ -85,22 +85,39 @@ nonisolated struct MeetingFinalProcessingConfiguration: Equatable {
     }
 }
 
-/// Languages a finished meeting can be transcribed in again. Final meeting transcription uses
-/// Pro or its multilingual Parakeet fallback, so the choice is their language set, not the dictation model
-/// currently selected for live typing.
-enum MeetingRetranscriptionLanguage {
-    static func canonicalCode(_ raw: String) -> String? {
+/// Stored sessions must remain readable even after switching back to local transcription.
+/// Starting a recording or a redo requires a language the selected engine can actually handle.
+nonisolated enum MeetingRetranscriptionLanguage {
+    static let storedCodes = VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.union(GrokSTTLanguage.codes)
+
+    static func canonicalCode(_ raw: String, grokSelected: Bool = GrokMeetingCaptions.isGrokSelected) -> String? {
         let code = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(code) else { return nil }
+        guard VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(code)
+            || (grokSelected && GrokSTTLanguage.codes.contains(code)) else { return nil }
         return code
     }
 
+    @MainActor
     static var choices: [VoiceEngineLanguage] {
-        VoiceEngineLanguageCatalog.allLanguages(availableModels: [.parakeetTDT])
+        self.languages(grokSelected: GrokMeetingCaptions.isGrokSelected)
     }
 
+    @MainActor
+    static func languages(grokSelected: Bool) -> [VoiceEngineLanguage] {
+        let local = VoiceEngineLanguageCatalog.allLanguages(availableModels: [.parakeetTDT])
+        guard grokSelected else { return local }
+        let extra = GrokSTTLanguage.codes.filter { !VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains($0) }
+        return (local + extra.map {
+            VoiceEngineLanguage(id: $0, displayName: GrokSTTLanguage.displayName(for: $0), aliases: [], isPopular: false)
+        }).sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+    }
+
+    @MainActor
     static func displayName(for languageCode: String) -> String {
-        self.choices.first { $0.id == languageCode }?.displayName ?? languageCode
+        if let name = VoiceEngineLanguageCatalog.language(id: languageCode, availableModels: [.parakeetTDT])?.displayName {
+            return name
+        }
+        return GrokSTTLanguage.codes.contains(languageCode) ? GrokSTTLanguage.displayName(for: languageCode) : languageCode
     }
 
     /// Explicit redo can refresh saved replacements in the same language. Recovery suggestions

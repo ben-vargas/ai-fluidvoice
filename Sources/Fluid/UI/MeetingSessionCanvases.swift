@@ -283,7 +283,7 @@ struct MeetingProcessingCanvas: View {
 
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                 MeetingDocumentTitle(title: self.session.displayTitle)
-                Text("You can close this window. Processing continues on this Mac.")
+                Text("You can close this window. Processing continues in the background.")
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
@@ -1545,6 +1545,13 @@ private struct MeetingRetranscriptionLanguageSheet: View {
                 .fluidText(.body)
                 .foregroundStyle(self.theme.look.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+            if !self.languages.contains(where: { $0.id == self.selection }) {
+                Text("Select Grok Speech in Models to use this language, or choose another language here.")
+                    .fluidText(.label)
+            } else if GrokMeetingCaptions.areSelected(languageCode: self.selection) {
+                Text("Grok will send the saved audio to xAI for transcription.")
+                    .fluidText(.label)
+            }
             Menu {
                 Picker("Language", selection: self.$selection) {
                     ForEach(self.languages) { language in

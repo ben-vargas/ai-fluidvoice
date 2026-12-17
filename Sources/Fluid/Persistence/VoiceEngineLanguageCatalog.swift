@@ -21,6 +21,7 @@ struct VoiceEngineLanguageRoute: Identifiable, Equatable {
         case cohere(SettingsStore.CohereLanguage)
         case cohereV2(SettingsStore.CohereV2Language)
         case nemotron(SettingsStore.NemotronLanguage)
+        case grok(String?)
         case whisper(languageCode: String?)
 
         var title: String {
@@ -29,6 +30,7 @@ struct VoiceEngineLanguageRoute: Identifiable, Equatable {
             case let .cohere(language): return language.displayName
             case let .cohereV2(language): return language.displayName
             case let .nemotron(language): return language.compactDisplayName
+            case let .grok(code): return GrokSTTLanguage.displayName(for: code)
             case let .whisper(code?): return VoiceEngineLanguageCatalog.displayName(forLanguageID: code)
             case let .appleSpeech(identifier): return Locale.current.localizedString(forIdentifier: identifier) ?? identifier
             }
@@ -46,6 +48,7 @@ struct VoiceEngineLanguageRoute: Identifiable, Equatable {
                 return "cohere-v2-\(language.rawValue)"
             case let .nemotron(language):
                 return "nemotron-\(language.rawValue)"
+            case let .grok(code): return "grok-\(code ?? "auto")"
             case let .whisper(languageCode):
                 return "whisper-\(languageCode ?? "auto")"
             }
@@ -153,6 +156,7 @@ enum VoiceEngineLanguageCatalog {
         if model.isWhisperModel { return .whisper(languageCode: settings.selectedWhisperLanguageCode) }
         switch model {
         case .appleSpeech, .appleSpeechAnalyzer: return .appleSpeech(localeIdentifier: settings.selectedAppleSpeechLocaleIdentifier)
+        case .grokSTT: return .grok(settings.selectedGrokSTTLanguageCode)
         case .cohereTranscribeSixBit: return .cohere(settings.selectedCohereLanguage)
         case .cohereV2, .cohereV2Nano: return .cohereV2(settings.selectedCohereV2Language)
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320: return .nemotron(settings.selectedNemotronLanguage)
@@ -166,6 +170,9 @@ enum VoiceEngineLanguageCatalog {
             return [.whisper(languageCode: nil)] + self.whisperLanguages.sorted { $0.displayName < $1.displayName }.map { .whisper(languageCode: $0.id) }
         }
         switch model {
+        case .grokSTT:
+            let languages = GrokSTTLanguage.codes.map { Binding.grok($0) }
+            return [.grok(nil)] + languages.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         case .cohereTranscribeSixBit: return SettingsStore.CohereLanguage.allCases.map(Binding.cohere)
         case .cohereV2, .cohereV2Nano: return SettingsStore.CohereV2Language.allCases.map(Binding.cohereV2)
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320: return SettingsStore.NemotronLanguage.allCases.map(Binding.nemotron)
@@ -185,7 +192,7 @@ enum VoiceEngineLanguageCatalog {
     static func boundLanguageID(settings: SettingsStore) -> String? {
         switch self.binding(for: settings.selectedSpeechModel, settings: settings) {
         case .automatic, .cohereV2(.auto), .nemotron(.auto): return nil
-        case let .whisper(code): return code
+        case let .whisper(code), let .grok(code): return code
         case let .appleSpeech(identifier): return Locale(identifier: identifier).language.languageCode?.identifier
         case let .cohere(language): return language.rawValue
         case let .cohereV2(language): return language.rawValue
@@ -243,6 +250,8 @@ enum VoiceEngineLanguageCatalog {
         switch binding {
         case .automatic:
             break
+        case let .grok(code):
+            settings.selectedGrokSTTLanguageCode = code
         case let .whisper(languageCode):
             settings.selectedWhisperLanguageCode = languageCode
         case let .appleSpeech(localeIdentifier):

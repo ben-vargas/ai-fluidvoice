@@ -2157,10 +2157,12 @@ private struct MeetingSetupCanvas: View {
     private var recordingFooter: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             Label(
-                self.draft.mode.capturesComputerAudio
+                GrokMeetingCaptions.areSelected(languageCode: self.draft.languageCode)
+                    ? "Grok sends meeting audio to xAI for captions and transcription. Speaker labeling runs on this Mac."
+                    : self.draft.mode.capturesComputerAudio
                     ? "Source saved for future recordings. Use headphones for clearer speaker separation."
-                    : "Stays on this Mac. Place it where everyone can be heard.",
-                systemImage: "lock"
+                    : "Place the microphone where everyone can be heard.",
+                systemImage: GrokMeetingCaptions.areSelected(languageCode: self.draft.languageCode) ? "cloud" : "lock"
             )
             .font(self.theme.typography.caption)
             .foregroundStyle(self.theme.palette.secondaryText)

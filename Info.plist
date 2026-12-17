@@ -27,9 +27,9 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>FluidVoice reads your calendar to name meeting recordings and suggest attendee names. It never changes your calendar, and this information stays on your Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>FluidVoice needs microphone access to record your voice for speech-to-text transcription. Your audio is processed locally and never sent to external servers.</string>
+	<string>FluidVoice needs microphone access for dictation and meetings. When you select Grok Speech, supported audio is sent to xAI for transcription.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>FluidVoice needs system audio access to record the meeting application you explicitly select. Meeting audio stays on this Mac.</string>
+	<string>FluidVoice needs system audio access to record meeting audio. When you select Grok Speech, supported meeting audio is sent to xAI for captions and transcription.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>FluidVoice needs Screen &amp; System Audio access to record audio from the meeting application you explicitly select.</string>
 	<key>LSUIElement</key>

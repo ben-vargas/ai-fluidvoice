@@ -578,6 +578,7 @@ private final class MeetingProviderLanguagePin {
         case cohere(SettingsStore.CohereLanguage)
         case cohereV2(SettingsStore.CohereV2Language)
         case nemotron(SettingsStore.NemotronLanguage)
+        case grok(String)
     }
 
     private enum Restoration {
@@ -586,6 +587,7 @@ private final class MeetingProviderLanguagePin {
         case cohere(SettingsStore.CohereLanguage)
         case cohereV2(SettingsStore.CohereV2Language)
         case nemotron(SettingsStore.NemotronLanguage)
+        case grok(String?)
     }
 
     let languageCode: String
@@ -594,6 +596,16 @@ private final class MeetingProviderLanguagePin {
     private let restoration: Restoration
 
     init?(languageCode: String, model: SettingsStore.SpeechModel, settings: SettingsStore) {
+        if model == .grokSTT {
+            // Grok is not in the language catalog (it is never an onboarding route).
+            guard let code = GrokSTTLanguage.normalized(languageCode) else { return nil }
+            self.languageCode = code
+            self.settings = settings
+            self.desired = .grok(code)
+            self.restoration = .grok(settings.selectedGrokSTTLanguageCode)
+            self.apply()
+            return
+        }
         guard let route = VoiceEngineLanguageCatalog.routes(
             forLanguageID: languageCode,
             availableModels: [model]
@@ -601,6 +613,7 @@ private final class MeetingProviderLanguagePin {
         self.languageCode = route.language.id
         self.settings = settings
         switch route.binding {
+        case .grok: return nil // Grok language pins are handled above, outside onboarding routes.
         case .automatic, .whisper:
             self.desired = .none
             self.restoration = .none
@@ -627,6 +640,7 @@ private final class MeetingProviderLanguagePin {
         case let .cohere(language): self.settings.selectedCohereLanguage = language
         case let .cohereV2(language): self.settings.selectedCohereV2Language = language
         case let .nemotron(language): self.settings.selectedNemotronLanguage = language
+        case let .grok(code): self.settings.selectedGrokSTTLanguageCode = code
         }
     }
 
@@ -642,6 +656,8 @@ private final class MeetingProviderLanguagePin {
             self.settings.selectedCohereV2Language = language
         case let .nemotron(language):
             self.settings.selectedNemotronLanguage = language
+        case let .grok(code):
+            self.settings.selectedGrokSTTLanguageCode = code
         }
     }
 }
@@ -1401,8 +1417,10 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             let registryDefault = backendRegistry.defaultBackendID
             self.backendIDProvider = { _ in registryDefault }
         } else {
-            self.backendIDProvider = { _ in
-                SettingsStore.shared.meetingTranscriptionBackendID.forNewMeetingAttempt
+            self.backendIDProvider = { languageCode in
+                let engine = SettingsStore.shared.selectedSpeechModel
+                if let grok = GrokMeetingBackends.backendIDForSavedEngine(languageCode: languageCode, selectedModel: engine) { return grok }
+                return SettingsStore.shared.meetingTranscriptionBackendID.forNewMeetingAttempt
             }
         }
     }
@@ -1423,7 +1441,9 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         sessionDirectory: URL,
         progress: @escaping @MainActor (MeetingProcessingStage) -> Void
     ) async throws -> MeetingProcessingResult {
-        guard VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(session.languageCode) else {
+        let backendID = self.backendIDProvider(session.languageCode)
+        let hosted = backendID == .grokSTT || backendID == .grokSTTNemotron
+        guard MeetingRetranscriptionLanguage.canonicalCode(session.languageCode, grokSelected: hosted) == session.languageCode else {
             throw MeetingProcessingError.unsupportedLanguage
         }
         guard session.audioTracks.contains(where: { !$0.chunks.isEmpty }) else {
@@ -1433,7 +1453,6 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         // The selection is read exactly once, here, and every later decision in this attempt uses
         // the local copy. Re-reading the preference after an await could split one attempt across
         // two backends — planning under one, failing the legacy callback against another.
-        let backendID = self.backendIDProvider(session.languageCode)
         DebugLogger.shared.info(
             "Meeting final processing selected backend=\(backendID.rawValue)",
             source: "MeetingProcessingPipeline"
@@ -1453,6 +1472,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             session: session,
             sessionDirectory: sessionDirectory,
             configuration: MeetingFinalProcessingConfiguration(
+                asrModel: hosted ? SettingsStore.SpeechModel.grokSTT.rawValue : nil,
                 preferredASRModel: preferredModel,
                 languageCode: session.languageCode,
                 customDictionaryRewritingEnabled: !dictionaryEntries.isEmpty,
@@ -1488,7 +1508,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                 }
             )
         )
-        if backendID == .parakeetNemotron {
+        if backendID == .parakeetNemotron || GrokMeetingBackends.diarizesWithNemotron(backendID) {
             try await self.prepareDiarizationModel()
         }
         let plan = try backend.plan(request)
@@ -1605,7 +1625,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
 
         let echoProvider: any MeetingUnitEchoVerdictProviding = self.echoVerdictProvider
             ?? (
-                plan.backendID == .parakeetNemotron
+                plan.backendID == .parakeetNemotron || GrokMeetingBackends.diarizesWithNemotron(plan.backendID)
                     ? MeetingTextOverlapEchoVerdictProvider()
                     : MeetingFailClosedEchoVerdictProvider()
             )
@@ -1685,7 +1705,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         attempt.completedAt = Date()
         attempt.pipelineVersion = request.configuration.pipelineVersion
         attempt.asrProvider = plan.backendID.rawValue
-        attempt.asrModel = request.configuration.asrModel
+        attempt.asrModel = GrokMeetingBackends.recordedASRModel(for: plan.backendID) ?? request.configuration.asrModel
         attempt.languageCode = request.configuration.languageCode
         attempt.diarizationModel = request.configuration.diarizationFingerprint
         attempt.backendID = plan.backendID.rawValue
@@ -3255,7 +3275,7 @@ nonisolated enum MeetingProcessingError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupportedLanguage:
-            return "Choose a supported meeting language from Recording settings."
+            return "This model can’t transcribe the saved meeting language. For a Grok-only language, select Grok Speech in Models and retry. You can also use Redo transcript to choose a supported language."
         case .noRecoverableAudio:
             return "No finalized meeting audio is available to transcribe."
         case .dictationActive:

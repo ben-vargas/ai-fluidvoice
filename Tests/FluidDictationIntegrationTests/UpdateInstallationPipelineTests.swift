@@ -6,6 +6,24 @@ import Security
 import XCTest
 
 final nonisolated class UpdateInstallationPipelineTests: XCTestCase {
+    func testFixtureTeamMatchesTheSignedTestHost() throws {
+        var code: SecCode?
+        XCTAssertEqual(SecCodeCopySelf([], &code), errSecSuccess)
+        var host: SecStaticCode?
+        XCTAssertEqual(SecCodeCopyStaticCode(try XCTUnwrap(code), [], &host), errSecSuccess)
+        var rawInfo: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+        let status = SecCodeCopySigningInformation(try XCTUnwrap(host), flags, &rawInfo)
+        if status == errSecCSUnsigned { throw XCTSkip("Unsigned test host.") }
+        XCTAssertEqual(status, errSecSuccess)
+        let info = try XCTUnwrap(rawInfo as? [String: Any])
+        guard let team = info[kSecCodeInfoTeamIdentifier as String] as? String else {
+            throw XCTSkip("The test host has no signing team.")
+        }
+        let certificates = try XCTUnwrap(info[kSecCodeInfoCertificates as String] as? [SecCertificate])
+        XCTAssertEqual(Fixture.signingTeam(for: try XCTUnwrap(certificates.first)), team)
+    }
+
     func testReleaseInstallationHasVerifiedBackupAndCanRecoverWithoutConsumingSource() throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -263,6 +281,15 @@ final nonisolated class UpdateInstallationPipelineTests: XCTestCase {
             _ = try self.validated(bundle)
         }
 
+        static func signingTeam(for certificate: SecCertificate) -> String? {
+            let subject = kSecOIDX509V1SubjectName
+            guard let values = SecCertificateCopyValues(certificate, [subject] as CFArray, nil) as? [String: Any],
+                  let field = values[subject as String] as? [String: Any],
+                  let entries = field[kSecPropertyKeyValue as String] as? [[String: Any]]
+            else { return nil }
+            return entries.first { $0[kSecPropertyKeyLabel as String] as? String == kSecOIDOrganizationalUnitName as String }?[kSecPropertyKeyValue as String] as? String
+        }
+
         private func signingIdentity(developerID: Bool) throws -> String {
             let prefix = developerID ? "Developer ID Application:" : "Apple Development:"
             var result: CFTypeRef?
@@ -276,6 +303,8 @@ final nonisolated class UpdateInstallationPipelineTests: XCTestCase {
                 guard SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess, let certificate,
                       let summary = SecCertificateCopySubjectSummary(certificate) as String?, summary.hasPrefix(prefix)
                 else { continue }
+                // A valid signing identity from an unrelated team cannot sign these upstream fixtures.
+                guard let team = Self.signingTeam(for: certificate), Self.approvedTeams.contains(team) else { continue }
                 var trust: SecTrust?
                 guard let policy = SecPolicyCreateWithProperties(kSecPolicyAppleCodeSigning, nil),
                       SecTrustCreateWithCertificates(certificate, policy, &trust) == errSecSuccess, let trust,
@@ -284,7 +313,7 @@ final nonisolated class UpdateInstallationPipelineTests: XCTestCase {
                 else { continue }
                 return Insecure.SHA1.hash(data: SecCertificateCopyData(certificate) as Data).map { String(format: "%02x", $0) }.joined()
             }
-            throw XCTSkip("A valid \(prefix) signing identity is required for signed pipeline fixtures.")
+            throw XCTSkip("An approved upstream team’s \(prefix) signing identity is required for signed pipeline fixtures.")
         }
 
         private func sign(_ bundle: URL, identity: String) throws {

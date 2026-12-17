@@ -78,7 +78,7 @@ extension VoiceEngineSettingsView {
                                     Text("Active Model")
                                         .font(self.theme.typography.sectionTitle)
                                         .foregroundStyle(self.voiceEngineTitleText)
-                                    self.speechModelCard(for: activeModel)
+                                    self.speechModelRow(for: activeModel)
                                 }
                             } else {
                                 VStack(alignment: .leading, spacing: 6) {
@@ -107,7 +107,7 @@ extension VoiceEngineSettingsView {
                                     .foregroundStyle(self.voiceEngineTitleText)
                                 LazyVStack(spacing: 8) {
                                     ForEach(otherModels) { model in
-                                        self.speechModelCard(for: model)
+                                        self.speechModelRow(for: model)
                                     }
                                 }
                             }
@@ -171,6 +171,10 @@ extension VoiceEngineSettingsView {
                                 .foregroundStyle(self.voiceEngineSecondaryText)
                                 // A fixed vertical size here can push the page above the toolbar.
                                 .lineLimit(2)
+                        }
+
+                        if model == .grokSTT {
+                            GrokSTTStatusLine(settings: self.settings, theme: self.theme)
                         }
                     }
 
@@ -437,10 +441,10 @@ extension VoiceEngineSettingsView {
                             self.viewModel.activateSpeechModel(model)
                         }
                         .fluidGlassAction(prominent: true)
-                        .disabled(self.viewModel.areSpeechModelActionsBlocked)
+                        .disabled(self.viewModel.areSpeechModelActionsBlocked || !GrokSTTCredentialsPanel.canActivate(model))
                     }
 
-                    if !model.usesAppleLogo {
+                    if !model.usesAppleLogo, !model.isCloudEngine {
                         if isSelected {
                             Button {
                                 self.viewModel.deleteSpeechModel(model)
@@ -568,6 +572,8 @@ extension VoiceEngineSettingsView {
             self.nemotronLanguagePickerButton
         } else if model == .appleSpeechAnalyzer {
             self.appleSpeechLocalePickerButton
+        } else if model == .grokSTT {
+            GrokSTTLanguageMenu(settings: self.settings)
         }
     }
 

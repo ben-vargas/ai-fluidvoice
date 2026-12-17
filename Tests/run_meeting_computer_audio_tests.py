@@ -19,7 +19,7 @@ def main():
     engine = (ROOT / "Sources/Fluid/Services/Meeting/MeetingCaptureEngine.swift").read_text()
     swift = '''import Foundation
 import CoreMedia
-enum VoiceEngineLanguageCatalog { static let parakeetV3LanguageIDs: Set<String> = ["en", "de"] }
+enum MeetingRetranscriptionLanguage { static func canonicalCode(_ code: String) -> String? { ["en", "de"].contains(code) ? code : nil } }
 enum MeetingAutoDetector { struct ResolvedTarget { var bundleIdentifier: String; var pid: Int32; var windowID: UInt32? } }
 enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavailable(String), applicationAmbiguous(String), noCaptureDisplay, screenCapturePermissionDenied(String) }
 struct SCRunningApplication { let bundleIdentifier: String; let processID: Int32; let applicationName: String }
