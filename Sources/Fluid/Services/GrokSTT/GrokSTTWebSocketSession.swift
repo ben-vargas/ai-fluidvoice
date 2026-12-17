@@ -781,7 +781,8 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
                     continuation.resume(throwing: GrokSTTError.cancelled)
                     return
                 }
-                if let error = self.stickyError, self.audioDoneSent == false {
+                // The receive loop may have failed after audio.done but before we registered.
+                if let error = self.stickyError {
                     self.lock.unlock()
                     continuation.resume(throwing: error)
                     return

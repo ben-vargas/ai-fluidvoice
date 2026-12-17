@@ -74,9 +74,9 @@ nonisolated enum GrokSTTError: Error, LocalizedError, CustomStringConvertible, C
     var errorDescription: String? {
         switch self {
         case .noCredentialConfigured:
-            return "Add an xAI key under AI Providers, or switch Grok Speech to your Grok CLI session in Voice Engine settings."
+            return "Add an xAI key under Cloud AI Providers, or switch Grok Speech to your Grok CLI session in Speech & AI → Speech model."
         case .grokCLINotFound:
-            return "Open Grok Build once (or set the grok CLI path in Voice Engine settings) so FluidVoice can refresh your session."
+            return "Open Grok Build once (or set the grok CLI path in Speech & AI → Speech model) so FluidVoice can refresh your session."
         case .grokStoreUnreadable:
             return "Couldn't read your Grok CLI session store."
         case .grokStoreParseFailed:

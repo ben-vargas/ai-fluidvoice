@@ -309,7 +309,7 @@ final class GrokSTTCLIAuthStoreTests: XCTestCase {
             XCTAssertEqual(error as? GrokSTTError, .grokCLINotFound)
             XCTAssertEqual(
                 (error as? GrokSTTError)?.errorDescription,
-                "Open Grok Build once (or set the grok CLI path in Voice Engine settings) so FluidVoice can refresh your session."
+                "Open Grok Build once (or set the grok CLI path in Speech & AI → Speech model) so FluidVoice can refresh your session."
             )
         }
     }

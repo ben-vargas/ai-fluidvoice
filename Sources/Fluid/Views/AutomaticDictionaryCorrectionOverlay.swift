@@ -710,7 +710,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
         if self.session.candidate.negativeCorrection != nil {
             return "Confirm only if you said a different word, not a spelling change."
         }
-        return self.pronunciationEnabled
+        return self.pronunciationEnabled && !self.settings.selectedSpeechModel.isCloudEngine
             ? "Save only this correction, or teach FluidVoice other pronunciations."
             : "Save this text correction to your dictionary."
     }
@@ -732,7 +732,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
                         .disabled(!self.pronunciationEnabled || self.session.capturePhase != .idle)
                     CorrectionOverlayActionButton(title: "Ignore", systemImage: "minus", style: .secondary, accent: self.accent, action: self.onIgnore)
                 } else {
-                    if self.pronunciationEnabled {
+                    if self.pronunciationEnabled, !self.settings.selectedSpeechModel.isCloudEngine {
                         CorrectionOverlayActionButton(
                             title: "Train by Voice",
                             systemImage: "mic.fill",

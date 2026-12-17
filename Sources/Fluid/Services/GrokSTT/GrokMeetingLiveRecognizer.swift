@@ -52,9 +52,9 @@ nonisolated enum GrokMeetingCaptions {
 
     #if arch(arm64)
     /// `nil` leaves the engine on its local recognizer.
-    static func recognizer(languageCode: String) -> (any MeetingLiveRecognizer)? {
-        guard self.areSelected(languageCode: languageCode) else { return nil }
-        return GrokMeetingLiveRecognizer(languageCode: GrokSTTLanguage.normalized(languageCode))
+    static func recognizer(languageCode: String, selected: Bool = Self.isGrokSelected) -> (any MeetingLiveRecognizer)? {
+        guard selected, let code = GrokSTTLanguage.normalized(languageCode) else { return nil }
+        return GrokMeetingLiveRecognizer(languageCode: code)
     }
     #endif
 }

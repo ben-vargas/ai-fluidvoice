@@ -143,7 +143,8 @@ final class GrokSTTRetryCenter {
         let attempt = UUID()
         self.attemptID = attempt
         // The panel does not take focus, so this is the field the user means the text for.
-        let focus = pending.isPlainDictation ? self.captureFocus() : nil
+        // Stop finalization may still be attaching the shortcut metadata at click time.
+        let focus = self.captureFocus()
         self.panel?.showRetrying()
         self.retryTask = Task { @MainActor [weak self] in
             let outcome: Result<String, GrokSTTError>
@@ -153,7 +154,7 @@ final class GrokSTTRetryCenter {
             } catch {
                 outcome = .failure(error as? GrokSTTError ?? GrokSTTTransportErrorMapper.map(error))
             }
-            guard let self, !Task.isCancelled, self.attemptID == attempt else { return }
+            guard let self, !Task.isCancelled, self.attemptID == attempt, let pending = self.pending else { return }
             self.retryTask = nil
             switch outcome {
             case let .success(text):
@@ -426,7 +427,7 @@ private struct GrokSTTFailureView: View {
 
     private var footnote: String {
         if self.isRecovered { return "Copy it, then paste where you need it." }
-        return self.state.canRetry ? "Your recording is kept for 15 minutes." : "Fix this in Voice Engine settings, then dictate again."
+        return self.state.canRetry ? "Your recording is kept for 15 minutes." : "Check Speech & AI → Speech model, then dictate again."
     }
 }
 
