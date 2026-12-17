@@ -73,7 +73,7 @@ struct MeetingRecordingSettings: View {
     }
 
     private var canSave: Bool {
-        guard VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(self.draft.languageCode) else { return false }
+        guard MeetingRetranscriptionLanguage.canonicalCode(self.draft.languageCode) != nil else { return false }
         guard self.microphones.contains(where: { $0.id == self.draft.selectedMicrophoneID }) else { return false }
         return self.draft.mode == .systemAudio
             || self.draft.usesAutomaticApplication
@@ -211,17 +211,19 @@ struct MeetingRecordingSettings: View {
             MeetingSettingsGroup(title: "Transcript language") {
                 MeetingAdaptiveSetupRow(
                     title: "Language",
-                    detail: "Final transcripts support 25 languages. Live captions are English-only."
+                    detail: GrokMeetingCaptions.areSelected(languageCode: self.draft.languageCode)
+                        ? "Grok sends meeting audio to xAI for live captions and again for the final transcript. Speaker labels stay on this Mac."
+                        : "This language uses local transcription. Local live captions are available in English."
                 ) {
                     Menu {
                         Picker("Meeting language", selection: self.$draft.languageCode) {
-                            ForEach(VoiceEngineLanguageCatalog.allLanguages(availableModels: [.parakeetTDT])) { language in
+                            ForEach(MeetingRetranscriptionLanguage.choices) { language in
                                 Text(language.displayName).tag(language.id)
                             }
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        Text(VoiceEngineLanguageCatalog.language(id: self.draft.languageCode, availableModels: [.parakeetTDT])?.displayName ?? "Choose language…")
+                        Text(MeetingRetranscriptionLanguage.choices.first { $0.id == self.draft.languageCode }?.displayName ?? "Choose language…")
                     }
                     .fluidDropdownStyle(fillsWidth: true)
                     .accessibilityLabel("Meeting transcript language")

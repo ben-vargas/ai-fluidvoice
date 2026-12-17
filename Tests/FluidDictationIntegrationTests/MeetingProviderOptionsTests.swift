@@ -25,6 +25,7 @@ final class MeetingProviderOptionsTests: XCTestCase {
         XCTAssertFalse(options.experimentalUnifiedFinalEnabled)
     }
 
+    @MainActor
     func testRetranscriptionLanguageAcceptsParakeetMeetingLanguagesOnly() {
         XCTAssertEqual(MeetingRetranscriptionLanguage.canonicalCode(" de "), "de")
         XCTAssertEqual(MeetingRetranscriptionLanguage.canonicalCode("en"), "en")

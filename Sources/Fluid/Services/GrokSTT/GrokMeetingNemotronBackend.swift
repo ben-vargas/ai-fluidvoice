@@ -3,18 +3,15 @@ import Foundation
 extension MeetingBackendID {
     /// Grok Speech (xAI) word-timed transcription with local Nemotron-3 speaker detection, on
     /// upstream's canonical meeting pipeline.
-    static let grokSTTNemotron = MeetingBackendID(rawValue: "hosted-grok-stt-nemotron-3-v1")
+    nonisolated static let grokSTTNemotron = MeetingBackendID(rawValue: "hosted-grok-stt-nemotron-3-v1")
 }
 
 /// Which backend, if any, Grok uses for a meeting. `nil` leaves the meeting to upstream's choice.
 nonisolated enum GrokMeetingBackends {
-    /// Languages both xAI and upstream's canonical pipeline (Parakeet v3's set) accept.
-    static var canonicalLanguageCodes: Set<String> {
-        VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.filter { GrokSTTLanguage.normalized($0) != nil }
-    }
+    /// Nemotron detects speakers independently of the language xAI transcribes.
+    static let canonicalLanguageCodes = Set(GrokSTTLanguage.codes)
 
-    /// The canonical backend needs the local Nemotron model, which is Apple Silicon only. Elsewhere,
-    /// and for a Grok language outside the canonical set, Grok keeps the in-pipeline workflow.
+    /// The local Nemotron model needs Apple Silicon. Intel keeps the in-pipeline workflow.
     static func backendID(languageCode: String, selectedModel: SettingsStore.SpeechModel) -> MeetingBackendID? {
         guard GrokMeetingTranscriptionBackend.handles(languageCode: languageCode, selectedModel: selectedModel) else { return nil }
         #if arch(arm64)
@@ -35,7 +32,6 @@ nonisolated enum GrokMeetingBackends {
         id == .grokSTTNemotron
     }
 
-    /// The frozen request names a local model because upstream's planner only accepts those.
     /// A saved attempt should say what actually transcribed it.
     static func recordedASRModel(for id: MeetingBackendID) -> String? {
         id == .grokSTTNemotron ? SettingsStore.SpeechModel.grokSTT.rawValue : nil
@@ -51,7 +47,7 @@ nonisolated enum GrokMeetingBackends {
 /// was transcribed by xAI and not on the Mac.
 @MainActor
 final class GrokMeetingNemotronBackend: MeetingTranscriptionBackend {
-    // Explicitly nonisolated, as upstream's backends are (swiftlang/swift#88036).
+    /// Explicitly nonisolated, as upstream's backends are (swiftlang/swift#88036).
     nonisolated deinit {}
 
     static let descriptor = MeetingBackendDescriptor(
@@ -90,8 +86,8 @@ final class GrokMeetingNemotronBackend: MeetingTranscriptionBackend {
         self.failures = failures
         self.local = MeetingParakeetNemotronBackend(
             runtimeFactory: { request in
-                GrokMeetingRuntime(
-                    local: try localRuntimeFactory(request),
+                try GrokMeetingRuntime(
+                    local: localRuntimeFactory(request),
                     transcriber: transcriber ?? GrokMeetingASRSession.restTranscriber(),
                     keyterms: keyterms,
                     failures: failures,
@@ -110,14 +106,18 @@ final class GrokMeetingNemotronBackend: MeetingTranscriptionBackend {
                 languageCode: request.session.languageCode
             )
         }
-        // Upstream's planner checks the request and finds the Nemotron model. Its plan carries
-        // its own identity, so the plan returned here is rebuilt under this backend's.
-        _ = try self.local.plan(request)
-        let plan = MeetingBackendPlan(request: request, descriptor: self.descriptor)
-        guard !plan.trackKindsByID.isEmpty else {
-            throw MeetingBackendError.unsupportedTrackTopology(backend: self.descriptor.id)
+        guard request.configuration.languageCode == request.session.languageCode else {
+            throw MeetingProviderOptionsError.unsupportedLanguageCode(request.configuration.languageCode)
         }
-        return plan
+        if request.configuration.asrModel == SettingsStore.SpeechModel.grokSTT.rawValue {
+            guard !request.configuration.vocabularyBoostingEnabled, !request.configuration.pronunciationMatchingEnabled,
+                  !request.configuration.experimentalUnifiedFinalEnabled
+            else { throw MeetingProviderOptionsError.unsupportedFeature("Local speech options") }
+        } else {
+            // Accept frozen configurations from earlier Plus versions that named the local planner.
+            _ = try MeetingProviderOptions.resolve(request.configuration)
+        }
+        return try self.local.planDiarization(request, descriptor: self.descriptor)
     }
 
     func execute(
