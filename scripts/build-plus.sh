@@ -42,12 +42,6 @@ resolve_development_team() {
         | sed -n 's/.*OU=\([^,]*\).*/\1/p'
 }
 
-resolve_development_identity_hash() {
-    security find-identity -v -p codesigning 2>/dev/null \
-        | sed -n 's/.* \([[:xdigit:]]\{40\}\) "Apple Development:[^"]*".*/\1/p' \
-        | awk 'NR == 1 { print; exit }'
-}
-
 replace_with_symlink() {
     local path="$1"
     local target="$2"
@@ -107,9 +101,8 @@ main() {
 
     cd "${PROJECT_DIR}"
 
-    identity_hash="$(resolve_development_identity_hash)"
     development_team="$(resolve_development_team)"
-    if [ -z "${identity_hash}" ] || [ -z "${development_team}" ]; then
+    if [ -z "${development_team}" ]; then
         echo "No valid Apple Development signing identity was found. See ./build.sh for setup steps." >&2
         exit 1
     fi
@@ -134,11 +127,18 @@ main() {
         echo "Release build product is missing: ${BUILT_APP}" >&2
         exit 1
     fi
-    if [ ! -x "${BUILT_APP}/Contents/Helpers/fv-serve" ]; then
-        echo "fv-serve is missing from the built app: ${BUILT_APP}" >&2
+    if [ ! -x "${BUILT_APP}/Contents/Helpers/fluidvoice" ] \
+        || [ ! -L "${BUILT_APP}/Contents/Helpers/fv-serve" ] \
+        || [ ! "${BUILT_APP}/Contents/Helpers/fv-serve" -ef "${BUILT_APP}/Contents/Helpers/fluidvoice" ]; then
+        echo "The fluidvoice helper or fv-serve alias is missing or invalid: ${BUILT_APP}" >&2
         exit 1
     fi
 
+    # Re-sign with the exact leaf identity Xcode selected for the requested team.
+    rm -rf "${STAGING_DIR}"
+    mkdir -p "${STAGING_DIR}"
+    codesign --display --extract-certificates="${STAGING_DIR}/codesign" "${BUILT_APP}"
+    identity_hash="$(shasum -a 1 "${STAGING_DIR}/codesign0" | awk '{print $1}')"
     normalize_ctranscribe "${BUILT_APP}" "${identity_hash}"
 
     ENTITLEMENTS_FILE="$(mktemp -t fluidvoice-plus-entitlements)"
@@ -149,8 +149,6 @@ main() {
     fi
 
     echo "Staging ${PLUS_NAME}.app..."
-    rm -rf "${STAGING_DIR}"
-    mkdir -p "${STAGING_DIR}"
     ditto "${BUILT_APP}" "${STAGED_APP}"
 
     plist="${STAGED_APP}/Contents/Info.plist"
@@ -175,7 +173,11 @@ main() {
     echo "Verifying the signed app..."
     codesign --verify --deep --strict "${STAGED_APP}"
     # Capture first: with pipefail, `grep -q` closing the pipe early would fail the check.
-    signature_info="$(codesign -dv "${STAGED_APP}" 2>&1)"
+    signature_info="$(codesign -dv --verbose=4 "${STAGED_APP}" 2>&1)"
+    if ! grep -Fxq "TeamIdentifier=${development_team}" <<< "${signature_info}"; then
+        echo "Signed team differs from the selected development team." >&2
+        exit 1
+    fi
     if ! grep -qx "Identifier=${PLUS_BUNDLE_ID}" <<< "${signature_info}"; then
         echo "Signed identifier is not ${PLUS_BUNDLE_ID}." >&2
         exit 1
