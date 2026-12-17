@@ -29,6 +29,12 @@ Open **Models → Speech model → Change**, select **Grok Speech (xAI)**, choos
 
 How it is built, which upstream files it touches, and the deferred work are in [docs/grok-stt/REIMPLEMENTATION.md](../docs/grok-stt/REIMPLEMENTATION.md).
 
+## Meeting compatibility
+
+FluidVoice Plus and the official app use the same meeting folder. Meetings in Grok-only languages such as Japanese or Korean remain available in Plus, even when you switch to local dictation. Official FluidVoice v1.6.15 can omit these sessions from its history because it does not recognize their language codes. Use Plus to open them.
+
+Switching back to local dictation keeps your saved meeting language. If that language requires Grok, choose a local language in Recording settings before starting a new meeting, or select Grok Speech again.
+
 ## Building and installing
 
 ```bash

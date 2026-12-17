@@ -381,7 +381,7 @@ final class GrokSTTRetryCenterTests: XCTestCase {
         reprocess.install(on: center)
         let snapshot = DictationStopSnapshot.capture(
             target: nil,
-            appInfo: ("Editor", "com.example.editor", ""),
+            appInfo: ("Editor", "com.example.editor", "Private document"),
             slot: .secondary,
             precedingText: "private field contents",
             privateAIAvailable: false
@@ -390,9 +390,11 @@ final class GrokSTTRetryCenterTests: XCTestCase {
         center.noteEmptyResult(isNormalRoute: true, wasEdit: false, wasCommand: false, wasPromptTest: false, wasCancelled: false, stopSnapshot: snapshot)
         await self.retryAndSettle(center)
         let recovered = reprocess.delivery?.stopSnapshot
+        XCTAssertEqual(recovered?.shortcutSlot, .secondary)
         XCTAssertEqual(recovered?.systemPrompt, snapshot.systemPrompt)
         XCTAssertEqual(recovered?.route, snapshot.route)
         XCTAssertEqual(recovered?.usesAI, snapshot.usesAI)
+        XCTAssertEqual(recovered?.appInfo.windowTitle, "")
         XCTAssertEqual(recovered?.precedingText, "")
         XCTAssertNil(recovered?.typingContext)
         XCTAssertNil(recovered?.target)

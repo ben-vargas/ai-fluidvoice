@@ -787,6 +787,68 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
         XCTAssertNil(MeetingRetranscriptionLanguage.canonicalCode("xx", grokSelected: true))
     }
 
+    func testSwitchingBackToLocalKeepsGrokMeetingReadableButBlocksNewCapture() throws {
+        let settings = SettingsStore.shared
+        let previous = settings.selectedSpeechModel
+        let followed = GrokSTTSavedEngine.isFollowed
+        defer {
+            GrokSTTSavedEngine.isFollowed = followed
+            settings.selectedSpeechModel = previous
+        }
+        settings.selectedSpeechModel = .grokSTT
+        GrokSTTSavedEngine.isFollowed = true
+        let capture = MeetingCaptureConfiguration(
+            mode: .inRoom,
+            title: "Japanese meeting",
+            languageCode: "ja",
+            microphone: .init(captureDeviceID: "fixture", displayName: "Fixture")
+        )
+        try capture.validate()
+        let session = MeetingSession(configuration: capture, timebase: .init(startedHostTime: 1, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+        settings.selectedSpeechModel = .fluidParakeetPro
+        XCTAssertThrowsError(try capture.validate()) { error in
+            XCTAssertEqual(error as? MeetingModelValidationError, .unsupportedLanguage)
+            XCTAssertTrue(error.localizedDescription.contains("Grok Speech"))
+        }
+        XCTAssertFalse(GrokMeetingCaptions.areSelected(languageCode: "ja"))
+        try session.validateForPersistence()
+        let restored = try JSONDecoder().decode(MeetingSession.self, from: JSONEncoder().encode(session))
+        XCTAssertEqual(restored.languageCode, "ja")
+    }
+
+    func testJapaneseMeetingRunsThroughGrokAndWritesCanonicalEvidence() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let chunk = self.makeChunk(start: 100, end: 103)
+        let track = self.makeMicTrack(chunks: [chunk])
+        let session = self.makeSession(tracks: [track], languageCode: "ja")
+        let local = FakeLocalRuntime()
+        let uploads = Uploads()
+        let backend = self.makeBackend(local: local, transcriber: { samples, language, terms in
+            uploads.record(sampleCount: samples.count, languageCode: language, keyterms: terms)
+            return GrokSTTRESTTranscript(text: "こんにちは", words: [ASRWordTiming(text: "こんにちは", start: 0.2, end: 1.1)])
+        })
+        let registry = MeetingTranscriptionBackendRegistry(defaultBackendID: .grokSTTNemotron)
+        registry.register(.grokSTTNemotron) { _ in backend }
+        let observer = FixtureObserver(results: [MeetingAnalysisChunkKey(trackID: track.id, chunkID: chunk.id): self.makeObserved(chunk, duration: 3)])
+        let pipeline = MeetingProcessingPipeline(
+            asrServiceProvider: { XCTFail("Grok should not load local ASR"); return ASRService() },
+            managesModelResidency: false,
+            backendRegistry: registry,
+            chunkObserver: observer,
+            dictionaryEntriesProvider: { [] }
+        )
+        let result = try await pipeline.process(session: session, sessionDirectory: directory, progress: { _ in })
+        XCTAssertEqual(uploads.all.map(\.languageCode), ["ja"])
+        XCTAssertEqual(result.attempt.asrModel, SettingsStore.SpeechModel.grokSTT.rawValue)
+        XCTAssertEqual(result.attempt.languageCode, "ja")
+        XCTAssertEqual(result.segments.map(\.text), ["こんにちは"])
+        XCTAssertNotNil(result.resultSidecarReference)
+        XCTAssertEqual(local.diarizationScopes, 1)
+        XCTAssertEqual(local.localASRScopes, 0)
+    }
+
     func testJapaneseGrokMeetingUsesLocalSpeakerPlanningWithoutLocalSpeech() throws {
         let session = self.makeSession(tracks: [self.makeMicTrack(chunks: [self.makeChunk(start: 100, end: 103)])], languageCode: "ja")
         let backend = self.makeBackend(local: FakeLocalRuntime(), transcriber: { _, _, _ in GrokSTTRESTTranscript(text: "", words: []) })
