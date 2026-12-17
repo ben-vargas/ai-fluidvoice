@@ -14,6 +14,8 @@ struct ModelsScreen: View {
     @StateObject private var cleanup: PrivateAISettingsController
     @ObservedObject private var settings = SettingsStore.shared
 
+    @State private var cliStatus: GrokCLISessionStatus?
+    @State private var signInCheck = UUID()
     @State private var memoryBytes: UInt64?
     @State private var recommendedCleanupModelID: String?
     /// Kept here so the highlighted model survives a visit to Manage.
@@ -94,7 +96,11 @@ struct ModelsScreen: View {
             }
         }
         .onChange(of: self.section, initial: true) { _, section in
-            if section == .overview { self.highlightedCleanupModelID = nil }
+            if section == .overview {
+                self.highlightedCleanupModelID = nil
+                // The picker may have changed how Grok signs in.
+                self.signInCheck = UUID()
+            }
             if case let .cleanupPreview(id) = section {
                 // Consume the preview once so Manage and Back preserve later manual choices.
                 self.highlightedCleanupModelID = self.cleanupPickerContent.listed.first { $0.id == id }?.id
@@ -106,6 +112,17 @@ struct ModelsScreen: View {
             Button("Manage") { self.section = .cleanupManagement }
                 .help("Manage cleanup models")
                 .accessibilityLabel("Manage cleanup models")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            self.signInCheck = UUID()
+        }
+        .task(id: self.signInCheck) {
+            guard self.settings.selectedSpeechModel == .grokSTT, self.settings.grokSTTAuthMode == .grokCLISession else {
+                self.cliStatus = nil
+                return
+            }
+            let status = await Task.detached { GrokCLIAuthStore().sessionStatus() }.value
+            if !Task.isCancelled { self.cliStatus = status }
         }
         .onAppear {
             self.speech.onAppear()
@@ -330,8 +347,12 @@ struct ModelsScreen: View {
             }
         }
         if self.speech.isPreparingSelectedModel { return "Preparing…" }
-        if self.settings.selectedSpeechModel == .grokSTT, !GrokSTTCredentialsPanel.canActivate(.grokSTT) {
-            return "Sign-in required"
+        if self.settings.selectedSpeechModel == .grokSTT {
+            if self.settings.grokSTTAuthMode == .grokCLISession, let status = self.cliStatus {
+                if case .available(_, expired: true) = status { return "CLI session expired · will try to refresh" }
+                return status.canAttemptSignIn ? nil : "Sign-in required"
+            }
+            if !GrokSTTCredentialsPanel.canActivate(.grokSTT) { return "Sign-in required" }
         }
         return nil
     }

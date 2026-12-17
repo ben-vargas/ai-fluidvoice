@@ -45,8 +45,10 @@ extension SettingsStore {
 
     var grokSTTAuthMode: GrokSTTAuthMode {
         get {
-            Self.grokSTTAuthMode(
-                fromStoredValue: UserDefaults.standard.string(forKey: Self.grokSTTAuthModeDefaultsKey),
+            if let stored = UserDefaults.standard.string(forKey: Self.grokSTTAuthModeDefaultsKey),
+               let mode = GrokSTTAuthMode(rawValue: stored) { return mode }
+            return Self.grokSTTAuthMode(
+                fromStoredValue: nil,
                 hasAPIKey: GrokSTTSharedXAIKeyStore().hasAPIKey,
                 hasCLISession: Self.hasGrokCLISessionFile
             )

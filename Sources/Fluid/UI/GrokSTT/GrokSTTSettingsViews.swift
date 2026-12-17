@@ -65,18 +65,40 @@ struct GrokSTTStatusLine: View {
     }
 }
 
+/// The Models sheet owns this value. Closing the sheet discards it without changing billing.
+struct GrokCredentialDraft: Equatable {
+    var mode: GrokSTTAuthMode
+    var cliPath: String
+
+    init(settings: SettingsStore) {
+        self.mode = settings.grokSTTAuthMode
+        self.cliPath = settings.grokCLIBinaryPath ?? ""
+    }
+
+    func isReady(hasKey: @autoclosure () -> Bool, cliStatus: GrokCLISessionStatus) -> Bool {
+        self.mode == .apiKey ? hasKey() : cliStatus.canAttemptSignIn
+    }
+
+    func apply(to settings: SettingsStore) {
+        settings.grokSTTAuthMode = self.mode
+        if self.mode == .grokCLISession { settings.grokCLIBinaryPath = self.cliPath }
+    }
+}
+
 /// Credentials for Grok Speech, shown under the Grok row while it is previewed in Voice Engine settings.
 /// The API key itself lives under AI Providers; this only picks how Grok Speech signs in.
 struct GrokSTTCredentialsPanel: View {
     @ObservedObject var settings: SettingsStore
     let theme: AppTheme
 
+    var draft: Binding<GrokCredentialDraft>?
     var onCLIStatusChange: (GrokCLISessionStatus) -> Void = { _ in }
 
     static let scrollID = "grok-stt-credentials-panel"
 
     @State private var cliStatus: GrokCLISessionStatus = .missing
     @State private var cliPathDraft = ""
+    @State private var statusRequest = UUID()
 
     /// Cheap check for the Activate button: no network, and no auth.json parse on each render.
     static func canActivate(_ model: SettingsStore.SpeechModel) -> Bool {
@@ -99,7 +121,7 @@ struct GrokSTTCredentialsPanel: View {
             .pickerStyle(.segmented)
             .frame(maxWidth: 320)
 
-            switch self.settings.grokSTTAuthMode {
+            switch self.authModeBinding.wrappedValue {
             case .apiKey:
                 self.statusRow(
                     isReady: GrokSTTSharedXAIKeyStore().hasAPIKey,
@@ -116,15 +138,17 @@ struct GrokSTTCredentialsPanel: View {
                 }
                 self.note(GrokSTTSettingsCopy.cliSessionExperimental)
                 HStack(spacing: 6) {
-                    TextField("grok CLI path (optional, for session refresh)", text: self.$cliPathDraft)
+                    TextField("grok CLI path (optional, for session refresh)", text: self.draft?.cliPath ?? self.$cliPathDraft)
                         .textFieldStyle(.roundedBorder)
                         .font(self.theme.typography.bodySmall)
-                    Button("Save") {
-                        self.settings.grokCLIBinaryPath = self.cliPathDraft
-                        self.refreshCLIStatus()
+                    if self.draft == nil {
+                        Button("Save") {
+                            self.settings.grokCLIBinaryPath = self.cliPathDraft
+                            self.refreshCLIStatus()
+                        }
+                        .controlSize(.small)
+                        .disabled(self.cliPathDraft.trimmingCharacters(in: .whitespacesAndNewlines) == (self.settings.grokCLIBinaryPath ?? ""))
                     }
-                    .controlSize(.small)
-                    .disabled(self.cliPathDraft.trimmingCharacters(in: .whitespacesAndNewlines) == (self.settings.grokCLIBinaryPath ?? ""))
                 }
                 .frame(maxWidth: 420)
             }
@@ -137,18 +161,20 @@ struct GrokSTTCredentialsPanel: View {
             self.cliPathDraft = self.settings.grokCLIBinaryPath ?? ""
             self.refreshCLIStatus()
         }
+        .onChange(of: self.authModeBinding.wrappedValue) { _, _ in self.refreshCLIStatus() }
+        .onDisappear { self.statusRequest = UUID() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             self.refreshCLIStatus()
         }
     }
 
     private var authModeBinding: Binding<GrokSTTAuthMode> {
-        Binding(
+        if let draft { return draft.mode }
+        return Binding(
             get: { self.settings.grokSTTAuthMode },
             set: { newValue in
                 guard newValue != self.settings.grokSTTAuthMode else { return }
                 self.settings.grokSTTAuthMode = newValue
-                self.refreshCLIStatus()
                 // A prepared provider may hold the other mode's readiness.
                 if self.settings.selectedSpeechModel == .grokSTT {
                     AppServices.shared.asr.resetTranscriptionProvider()
@@ -179,13 +205,15 @@ struct GrokSTTCredentialsPanel: View {
     }
 
     private func refreshCLIStatus() {
-        guard self.settings.grokSTTAuthMode == .grokCLISession else { return }
-        Task.detached(priority: .userInitiated) {
-            let status = GrokCLIAuthStore().sessionStatus()
-            await MainActor.run {
-                self.cliStatus = status
-                self.onCLIStatusChange(status)
-            }
+        let request = UUID()
+        self.statusRequest = request
+        self.onCLIStatusChange(.missing)
+        guard self.authModeBinding.wrappedValue == .grokCLISession else { return }
+        Task { @MainActor in
+            let status = await Task.detached(priority: .userInitiated) { GrokCLIAuthStore().sessionStatus() }.value
+            guard self.statusRequest == request else { return }
+            self.cliStatus = status
+            self.onCLIStatusChange(status)
         }
     }
 
