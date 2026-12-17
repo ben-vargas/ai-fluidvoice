@@ -7,7 +7,7 @@ struct SpeechModelPickerContent {
     let languageID: String
 
     init(languageID: String, memoryBytes: UInt64?, availableModels: [SettingsStore.SpeechModel] = SettingsStore.SpeechModel.availableModels, activeModel: SettingsStore.SpeechModel? = nil) {
-        let models = availableModels.filter { $0 == activeModel || !VoiceEngineLanguageCatalog.languages(supportedBy: $0, availableModels: availableModels).isEmpty }
+        let models = availableModels.filter { $0 == activeModel || $0.isCloudEngine || !VoiceEngineLanguageCatalog.languages(supportedBy: $0, availableModels: availableModels).isEmpty }
         let recommended = memoryBytes.flatMap {
             DashboardModelRecommendationPolicy.speechModel(memoryBytes: $0, language: languageID, available: models)
         }
@@ -24,6 +24,7 @@ struct SpeechModelPicker<Back: View>: View {
     let memoryBytes: UInt64?
     let preview: SettingsStore.SpeechModel?
     @ViewBuilder let back: () -> Back
+    @State private var grokCLIStatus: GrokCLISessionStatus = .missing
     @State private var content: SpeechModelPickerContent?
     @State private var selectedModel: SettingsStore.SpeechModel
     @State private var drafts: [SettingsStore.SpeechModel: VoiceEngineLanguageRoute.LanguageBinding] = [:]
@@ -186,6 +187,12 @@ struct SpeechModelPicker<Back: View>: View {
             }
         }
         FluidFactRow(label: "Words while you talk", value: model.supportsStreaming ? "Yes" : "No, they appear when you stop")
+        if model == .grokSTT {
+            GrokSTTCredentialsPanel(settings: self.settings, theme: self.theme) { status in
+                self.grokCLIStatus = status
+            }
+            .disabled(self.viewModel.areSpeechModelActionsBlocked)
+        }
         if let metal = self.viewModel.availableFastMode(for: model) {
             let downloaded = self.viewModel.installations.value.result.fastModeInstalledIDs.contains(model.id)
             let download = ByteCountFormatter.string(fromByteCount: metal.expectedDownloadBytes, countStyle: .file)
@@ -215,7 +222,7 @@ struct SpeechModelPicker<Back: View>: View {
             FluidFactRow(label: "Good for", value: "\(minimum) GB Macs and up")
         }
         FluidFactRow(label: "Size", value: self.sizeText(model))
-        if self.viewModel.installations.canUseModelActions {
+        if !model.isCloudEngine, self.viewModel.installations.canUseModelActions {
             let installed = self.viewModel.isSpeechModelInstalled(model)
             if installed && model.canRemoveDownloadedFiles {
                 FluidFactRow(label: "Downloaded files") {
@@ -260,6 +267,13 @@ struct SpeechModelPicker<Back: View>: View {
         case let .settingUp(percent): percent.map { "Setting up… \($0)%" } ?? "Setting up… This can take a minute."
         case .cancelling: "Cancelling…"
         }
+    }
+
+    private func credentialsReady(for model: SettingsStore.SpeechModel) -> Bool {
+        if model == .grokSTT, self.settings.grokSTTAuthMode == .grokCLISession {
+            return self.grokCLIStatus.canAttemptSignIn
+        }
+        return GrokSTTCredentialsPanel.canActivate(model)
     }
 
     @ViewBuilder
@@ -314,7 +328,7 @@ struct SpeechModelPicker<Back: View>: View {
                 }
             }
             .fluidAction(.primary, size: .large)
-            .disabled(self.viewModel.areSpeechModelActionsBlocked)
+            .disabled(self.viewModel.areSpeechModelActionsBlocked || !self.credentialsReady(for: model))
         }
     }
 }

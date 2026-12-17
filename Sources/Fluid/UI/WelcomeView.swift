@@ -1854,6 +1854,7 @@ struct OnboardingFlowView: View {
         }
 
         switch route.binding {
+        case .grok: return false
         case .automatic, .whisper:
             return true
         case let .appleSpeech(localeIdentifier):
@@ -1870,6 +1871,7 @@ struct OnboardingFlowView: View {
     }
 
     private func selectOnboardingRoute(_ route: VoiceEngineLanguageRoute) {
+        guard !route.model.isCloudEngine else { return }
         let oldModel = self.settings.selectedSpeechModel
         let oldAppleSpeechLocaleIdentifier = self.settings.selectedAppleSpeechLocaleIdentifier
         let oldCohereLanguage = self.settings.selectedCohereLanguage
@@ -1883,7 +1885,7 @@ struct OnboardingFlowView: View {
 
         let languageChanged: Bool
         switch route.binding {
-        case .automatic, .whisper:
+        case .automatic, .whisper, .grok:
             languageChanged = false
         case .appleSpeech:
             languageChanged = oldAppleSpeechLocaleIdentifier != self.settings.selectedAppleSpeechLocaleIdentifier
@@ -2085,6 +2087,7 @@ private extension OnboardingFlowView {
         }
 
         switch route.binding {
+        case .grok: return false
         case .automatic, .whisper:
             return self.settings.onboardingSelectedLanguageID == route.language.id
         case let .appleSpeech(localeIdentifier):

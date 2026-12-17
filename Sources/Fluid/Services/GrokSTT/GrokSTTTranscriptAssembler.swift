@@ -6,7 +6,7 @@ import Foundation
 /// the same `start` replaces the older one. When the utterance ends, one result with both `is_final` and
 /// `speech_final` restates the whole utterance, including every earlier chunk final, so it replaces that
 /// utterance's pieces instead of being added after them.
-nonisolated struct GrokSTTTranscriptAssembler: Sendable {
+nonisolated struct GrokSTTTranscriptAssembler {
     private var completedUtterances: [String] = []
     private var segmentOrder: [Double] = []
     private var segments: [Double: String] = [:]

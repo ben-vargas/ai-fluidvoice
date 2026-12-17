@@ -358,18 +358,19 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
 
 /// A REST transcript. `words` holds xAI's word timings, in seconds from the start of the upload;
 /// it is empty when xAI sent none or sent ones that cannot be used.
-nonisolated struct GrokSTTRESTTranscript: Sendable {
+nonisolated struct GrokSTTRESTTranscript {
     let text: String
     let words: [ASRWordTiming]
 }
 
-private nonisolated struct GrokSTTRESTTranscriptResponse: Decodable, Sendable {
-    struct Word: Decodable, Sendable {
+private nonisolated struct GrokSTTRESTTranscriptResponse: Decodable {
+    struct Word: Decodable {
         let text: String?
         let start: Double?
         let end: Double?
     }
 
     let text: String?
+    // swiftlint:disable:next discouraged_optional_collection
     let words: [Word]?
 }

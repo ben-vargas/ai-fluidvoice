@@ -1551,7 +1551,7 @@ struct CustomDictionaryView: View {
     }
 
     private func startTrainingSample() async {
-        guard self.isAutomaticTrainingEnabled, self.canRecordTrainingSample else {
+        guard !self.settings.selectedSpeechModel.isCloudEngine, self.isAutomaticTrainingEnabled, self.canRecordTrainingSample else {
             self.isAutomaticTrainingEnabled = false
             return
         }

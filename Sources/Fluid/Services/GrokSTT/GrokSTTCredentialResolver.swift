@@ -1,6 +1,6 @@
 import Foundation
 
-nonisolated struct GrokSTTCredentialResolverDependencies: Sendable {
+nonisolated struct GrokSTTCredentialResolverDependencies {
     var authMode: @Sendable () -> GrokSTTAuthMode
     var apiKeyStore: any GrokSTTAPIKeyStoring
     var authStore: GrokCLIAuthStore

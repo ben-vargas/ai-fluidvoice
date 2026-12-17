@@ -55,7 +55,9 @@ final class GrokSTTProvider: LiveSessionTranscriptionProvider {
         self.hasPrepared = true
     }
 
-    func modelsExistOnDisk() -> Bool { true }
+    func modelsExistOnDisk() -> Bool {
+        true
+    }
 
     // MARK: - Dictation
 

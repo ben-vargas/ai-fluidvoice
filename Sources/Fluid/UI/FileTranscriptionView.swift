@@ -308,6 +308,11 @@ struct FileTranscriptionView: View {
                         }
                         .fixedSize()
                     }
+                    if self.settings.selectedSpeechModel.isCloudEngine {
+                        Text("Grok will send the audio to xAI for transcription. Speaker labeling runs on this Mac.")
+                            .fluidText(.label)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if SpeakerDiarizationService.isSupported {
                         FluidHairline()
                         HStack(spacing: self.theme.metrics.spacing.md) {

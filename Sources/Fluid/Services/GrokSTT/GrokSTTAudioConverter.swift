@@ -3,8 +3,8 @@ import Foundation
 nonisolated enum GrokSTTAudioConverter {
     static let sampleRate = 16_000
     static let frameDuration: TimeInterval = 0.100
-    static let samplesPerFrame = 1_600
-    static let bytesPerFrame = 3_200
+    static let samplesPerFrame = 1600
+    static let bytesPerFrame = 3200
 
     static func pcm16LE(fromFloat32 samples: ArraySlice<Float>) -> Data {
         var data = Data(count: samples.count * 2)

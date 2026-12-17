@@ -2,7 +2,7 @@ import Foundation
 
 /// Server-message associated value that cannot retain a raw credential-bearing string.
 /// The only initializer sanitizes; there is no raw stored-text path.
-nonisolated struct GrokSTTSanitizedMessage: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, ExpressibleByStringLiteral {
+nonisolated struct GrokSTTSanitizedMessage: Equatable, CustomStringConvertible, CustomDebugStringConvertible, ExpressibleByStringLiteral {
     let value: String
 
     init(_ raw: String) {
@@ -13,14 +13,18 @@ nonisolated struct GrokSTTSanitizedMessage: Equatable, Sendable, CustomStringCon
         self.init(value)
     }
 
-    var description: String { self.value }
+    var description: String {
+        self.value
+    }
 
-    var debugDescription: String { self.value }
+    var debugDescription: String {
+        self.value
+    }
 }
 
 /// Typed STT failures. Payloads never include Bearer tokens, `key`, cookies, or `auth.json` excerpts.
 /// `asNSError().userInfo` contains only `NSLocalizedDescriptionKey` so `ASRService.stop` logging is safe.
-nonisolated enum GrokSTTError: Error, LocalizedError, CustomStringConvertible, CustomDebugStringConvertible, Equatable, Sendable {
+nonisolated enum GrokSTTError: Error, LocalizedError, CustomStringConvertible, CustomDebugStringConvertible, Equatable {
     case noCredentialConfigured
     case grokCLINotFound
     case grokStoreUnreadable
@@ -166,7 +170,7 @@ nonisolated enum GrokSTTError: Error, LocalizedError, CustomStringConvertible, C
     }
 
     static func sanitizedMessage(_ message: String) -> String {
-        if Self.looksLikeAuthJSONExcerpt(message) {
+        if self.looksLikeAuthJSONExcerpt(message) {
             return "[redacted]"
         }
         var result = message

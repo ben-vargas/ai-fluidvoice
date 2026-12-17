@@ -5550,12 +5550,13 @@ final class SettingsStore: ObservableObject {
         // MARK: - Other transcribe.cpp Models
 
         case qwen3Asr17B = "qwen3-asr-1.7b"
+
         // MARK: - Cloud (opt-in, never a default)
 
         case grokSTT = "grok-stt"
 
         var canRemoveDownloadedFiles: Bool {
-            !self.usesAppleLogo && self != .qwen3Asr
+            !self.usesAppleLogo && !self.isCloudEngine && self != .qwen3Asr
         }
 
         var parakeetDescriptor: ParakeetSpeechModelCatalog.Descriptor? {
@@ -5572,7 +5573,8 @@ final class SettingsStore: ObservableObject {
 
         /// Relative product ratings for display and sorting, not benchmark accuracy.
         var hasPerformanceRatings: Bool {
-            if self == .indic { return false }
+            // The local ratings have no comparable cloud benchmark.
+            if self == .indic || self.isCloudEngine { return false }
             guard let descriptor = self.parakeetDescriptor else { return true }
             return descriptor.performanceRatings != nil
         }
