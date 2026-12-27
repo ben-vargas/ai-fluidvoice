@@ -306,16 +306,22 @@ final class GrokSTTCredentialResolverTests: XCTestCase {
         XCTAssertEqual(unrenewed.bearer, "first")
         XCTAssertEqual(refresh.spawnCount, 1)
 
-        // Or the CLI removes it.
-        refresh.onRefresh = { write([session("first", "one", 3600)]) }
-        let removed = try await resolver.resolveCredential()
-        XCTAssertEqual(removed.bearer, "first")
-
         // Or the CLI is gone.
-        write([session("first", "one", 3600), session("second", "two", -60)])
         files.executables = []
         let withoutCLI = try await resolver.resolveCredential()
         XCTAssertEqual(withoutCLI.bearer, "first")
+        XCTAssertEqual(refresh.spawnCount, 1)
+
+        // Or the CLI removes the other one. With only refused ones left, the refusal is forgotten.
+        files.executables = ["/Users/test/.grok/bin/grok"]
+        refresh.onRefresh = { write([session("first", "one", 3600)]) }
+        let removed = try await resolver.resolveCredential()
+        XCTAssertEqual(removed.bearer, "first")
+        XCTAssertEqual(refresh.spawnCount, 2)
+        write([session("first", "one", 3600), session("second", "two", -60)])
+        let remembered = try await resolver.resolveCredential()
+        XCTAssertEqual(remembered.bearer, "first")
+        XCTAssertEqual(refresh.spawnCount, 2)
     }
 
     /// Normal selection passes over a live xAI entry behind an expired one, so recovery must not find it either.
