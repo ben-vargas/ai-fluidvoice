@@ -49,8 +49,9 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
     private let lock = NSLock()
     private var inFlightRefresh: Task<Void, Error>?
     private var inFlightRefreshID: UUID?
-    /// A sign-in the service refused although it hasn't expired. Avoided while the file has another one.
-    private var rejectedFingerprint: String?
+    /// xAI sign-ins that xAI refused although they hadn't expired. Avoided while the file has another one.
+    /// Refused Cursor ones aren't kept: forgetting them can only leave a meeting on this Mac.
+    private var refusedByXAI: Set<String> = []
 
     init(dependencies: GrokSTTCredentialResolverDependencies = .production()) {
         self.dependencies = dependencies
@@ -68,9 +69,8 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
 
     var usesCursorSession: Bool {
         guard self.dependencies.authMode() == .grokCLISession else { return false }
-        let store = self.dependencies.authStore
-        let rejected = self.lock.withLock { self.rejectedFingerprint }
-        return (store.preferredEntry(avoiding: rejected) ?? store.preferredEntry())?.service.isCursor == true
+        guard let entries = try? self.dependencies.authStore.loadEntries() else { return false }
+        return self.pick(from: entries)?.service.isCursor == true
     }
 
     func resolveCredential() async throws -> GrokSTTCredential {
@@ -79,7 +79,7 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         case .apiKey:
             credential = try await self.resolveAPIKey()
         case .grokCLISession:
-            credential = try await self.resolveCLISession(allowRefresh: true, avoid: self.lock.withLock { self.rejectedFingerprint })
+            credential = try await self.resolveCLISession()
         }
         GrokSTTLog.info("credentialSource=\(credential.source.rawValue) service=\(credential.service.isCursor ? "cursor" : "xai")")
         return credential
@@ -89,12 +89,35 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         guard self.dependencies.authMode() == .grokCLISession else {
             throw GrokSTTError.unauthorized
         }
-        let alternate = try await self.resolveCLISession(
-            allowRefresh: false,
-            exclude: rejectedBearerFingerprint
-        )
-        self.lock.withLock { self.rejectedFingerprint = rejectedBearerFingerprint }
-        return alternate
+        // Recovery uses only sign-ins that haven't expired: it never waits for a refresh.
+        let store = self.dependencies.authStore
+        let entries = try self.loadEntries()
+        if entries.contains(where: { !$0.service.isCursor && Self.matches($0, [rejectedBearerFingerprint]) }) {
+            self.lock.withLock { _ = self.refusedByXAI.insert(rejectedBearerFingerprint) }
+        }
+        let refused = self.lock.withLock { self.refusedByXAI }
+        let usable = entries.filter { !$0.isExpired && !Self.matches($0, refused) }
+        guard let picked = store.pick(from: usable, previousKeys: [:], exclude: rejectedBearerFingerprint) else {
+            throw GrokSTTError.unauthorized
+        }
+        return store.credential(from: picked)
+    }
+
+    /// The store's choice among the sign-ins xAI hasn't refused, if there are any. With a refused one set aside,
+    /// one that works now comes before one that needs a refresh.
+    private func pick(from entries: [GrokCLIAuthLoadedEntry], previousKeys: [String: String] = [:]) -> GrokCLIAuthLoadedEntry? {
+        let refused = self.lock.withLock { self.refusedByXAI }
+        var usable = entries.filter { !Self.matches($0, refused) }
+        if usable.isEmpty {
+            usable = entries
+        } else if usable.count < entries.count, usable.contains(where: { !$0.isExpired }) {
+            usable.removeAll(where: \.isExpired)
+        }
+        return self.dependencies.authStore.pick(from: usable, previousKeys: previousKeys, exclude: nil)
+    }
+
+    private static func matches(_ entry: GrokCLIAuthLoadedEntry, _ fingerprints: Set<String>) -> Bool {
+        fingerprints.contains { GrokSTTCredential.matchesRejectedBearer(entry.entry.key, rejected: $0) }
     }
 
     private func resolveAPIKey() async throws -> GrokSTTCredential {
@@ -109,58 +132,35 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         )
     }
 
-    /// `exclude` is never returned; `avoid` is returned only when it is all there is.
-    private func resolveCLISession(
-        allowRefresh: Bool,
-        exclude: String? = nil,
-        avoid: String? = nil
-    ) async throws -> GrokSTTCredential {
-        let entries: [GrokCLIAuthLoadedEntry]
+    private func loadEntries() throws -> [GrokCLIAuthLoadedEntry] {
         do {
-            entries = try self.dependencies.authStore.loadEntries()
-        } catch GrokSTTError.grokStoreParseFailed {
-            throw GrokSTTError.grokStoreParseFailed
-        } catch GrokSTTError.grokStoreUnreadable {
-            throw GrokSTTError.grokStoreUnreadable
+            return try self.dependencies.authStore.loadEntries()
+        } catch let error as GrokSTTError where error == .grokStoreParseFailed || error == .grokStoreUnreadable {
+            throw error
         } catch {
             throw GrokSTTError.noCredentialConfigured
         }
+    }
 
-        // 401 recovery (allowRefresh == false): only unexpired entries. Ordinary
-        // bb scoring would otherwise prefer an expired self-consistent entry (2)
-        // over a live mismatched alternate (1) and then throw because refresh is off.
-        let candidates = allowRefresh ? entries : entries.filter { !$0.isExpired }
-        let picked = self.dependencies.authStore.pick(from: candidates, previousKeys: [:], exclude: exclude ?? avoid)
-            ?? self.dependencies.authStore.pick(from: candidates, previousKeys: [:], exclude: exclude)
-        guard let picked else {
-            throw exclude == nil ? GrokSTTError.noCredentialConfigured : GrokSTTError.unauthorized
+    private func resolveCLISession() async throws -> GrokSTTCredential {
+        let store = self.dependencies.authStore
+        let entries = try self.loadEntries()
+        guard let picked = self.pick(from: entries) else { throw GrokSTTError.noCredentialConfigured }
+        self.lock.withLock {
+            // Every sign-in was refused, so they all get another chance.
+            if Self.matches(picked, self.refusedByXAI) { self.refusedByXAI = [] }
         }
-
         if !picked.isExpired {
-            return self.dependencies.authStore.credential(from: picked)
+            return store.credential(from: picked)
         }
 
-        guard allowRefresh else {
-            throw GrokSTTError.unauthorized
-        }
+        let previous = store.keySnapshot(from: entries)
+        try await self.refreshCLISession(authPath: store.resolvePath())
 
-        let previous = self.dependencies.authStore.keySnapshot(from: entries)
-        try await self.refreshCLISession(authPath: self.dependencies.authStore.resolvePath())
-
-        let refreshed: [GrokCLIAuthLoadedEntry]
-        do {
-            refreshed = try self.dependencies.authStore.loadEntries()
-        } catch {
-            throw GrokSTTError.grokSessionExpired
-        }
-        guard let next = self.dependencies.authStore.pick(
-            from: refreshed,
-            previousKeys: previous,
-            exclude: exclude ?? avoid
-        ), !next.isExpired else {
-            throw GrokSTTError.grokSessionExpired
-        }
-        return self.dependencies.authStore.credential(from: next)
+        guard let refreshed = try? store.loadEntries(),
+              let next = self.pick(from: refreshed, previousKeys: previous), !next.isExpired
+        else { throw GrokSTTError.grokSessionExpired }
+        return store.credential(from: next)
     }
 
     private func refreshCLISession(authPath: String) async throws {

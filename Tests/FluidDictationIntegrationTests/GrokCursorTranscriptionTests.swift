@@ -331,6 +331,23 @@ final class GrokCursorTranscriptionTests: XCTestCase {
         }
     }
 
+    /// A clip is settled for good, so one that had words and comes back empty is asked for again, once.
+    func testPreviewAsksAgainBeforeSettlingAnEmptyClip() async {
+        for (replies, expected) in [
+            (["hello", "", "hello", "there"], "hello there"),
+            (["hello", "", "", "there"], "there"),
+        ] {
+            let session = GrokCursorPreviewSession(resolver: self.cursorResolver(), transcribe: CallLog(replies: replies).transcribe)
+            session.append(pcm16: self.speech(seconds: 19))
+            _ = await session.update(credential: self.cursorCredential)
+            session.append(pcm16: self.speech(seconds: 2))
+            _ = await session.update(credential: self.cursorCredential)
+            XCTAssertEqual(session.livePreview, GrokSTTLivePreview(text: "hello", heardThrough: 19))
+            _ = await session.update(credential: self.cursorCredential)
+            XCTAssertEqual(session.livePreview, GrokSTTLivePreview(text: expected, heardThrough: 21))
+        }
+    }
+
     func testPreviewLeavesAnXAISignInToTheSocket() async {
         let calls = CallLog(replies: ["wrong service"])
         let session = GrokCursorPreviewSession(resolver: RecordingGrokSTTResolver(), transcribe: calls.transcribe)
@@ -532,7 +549,7 @@ final class GrokCursorTranscriptionTests: XCTestCase {
     }
 }
 
-private final class CursorHTTP: GrokSTTHTTPPerforming, @unchecked Sendable {
+final class CursorHTTP: GrokSTTHTTPPerforming, @unchecked Sendable {
     private let lock = NSLock()
     private var replies: [String]
     private var sent: [URLRequest] = []

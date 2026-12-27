@@ -35,8 +35,14 @@ nonisolated enum GrokSTTSettingsCopy {
 
     @MainActor
     static var fileUpload: String {
-        "Grok will send the audio to \(GrokSTTSavedSignIn.usesCursor ? "Cursor" : "xAI") for transcription. " +
-            "Speaker labeling runs on this Mac."
+        let destination = if GrokSTTSavedSignIn.usesCursor {
+            "Cursor"
+        } else if SettingsStore.shared.grokSTTAuthMode == .grokCLISession {
+            "xAI (or to Cursor, if that is how the grok CLI signs you in)"
+        } else {
+            "xAI"
+        }
+        return "Grok will send the audio to \(destination) for transcription. Speaker labeling runs on this Mac."
     }
 
     static let dictionaryTraining =

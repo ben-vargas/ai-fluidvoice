@@ -178,6 +178,8 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
     private var pcm = Data()
     private var settledText = ""
     private var settledBytes = 0
+    /// Where a clip that should have had words came back empty, to ask once more before settling it.
+    private var doubtfulBytes: Int?
     private var preview = GrokSTTLivePreview(text: "", heardThrough: 0)
     private var failure: GrokSTTError?
     private var partialHandler: (@MainActor (String) -> Void)?
@@ -273,7 +275,12 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
             let limit = Self.settleSeconds * Self.bytesPerSecond
             while rest.count > limit {
                 let cut = GrokCursorTranscription.quietCut(in: rest, from: limit * 3 / 4, to: limit)
-                settled = try await Self.joined(settled, self.text(of: Data(rest.prefix(cut)), credential: credential))
+                let clip = Data(rest.prefix(cut))
+                let words = try await self.text(of: clip, credential: credential)
+                if words.isEmpty, previous.text != settledText, !GrokCursorTranscription.isSilent(clip), self.isFirstDoubt(at: settledEnd) {
+                    return Self.shortestInterval
+                }
+                settled = Self.joined(settled, words)
                 settledEnd += cut
                 rest = Data(rest.dropFirst(cut))
                 try Task.checkCancellation()
@@ -298,6 +305,14 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
                 self.lock.withLock { self.failure = failure }
                 return nil
             }
+        }
+    }
+
+    private func isFirstDoubt(at offset: Int) -> Bool {
+        self.lock.withLock {
+            guard self.doubtfulBytes != offset else { return false }
+            self.doubtfulBytes = offset
+            return true
         }
     }
 

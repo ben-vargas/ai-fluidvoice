@@ -118,9 +118,9 @@ nonisolated struct GrokCLIAuthStore {
     }
 
     /// The entry the next request would use.
-    func preferredEntry(avoiding rejected: String? = nil) -> GrokCLIAuthLoadedEntry? {
+    func preferredEntry() -> GrokCLIAuthLoadedEntry? {
         guard let entries = try? self.loadEntries() else { return nil }
-        return self.pick(from: entries, previousKeys: [:], exclude: rejected)
+        return self.pick(from: entries, previousKeys: [:], exclude: nil)
     }
 
     func sessionStatus() -> GrokCLISessionStatus {
