@@ -271,7 +271,7 @@ nonisolated struct GrokCLIAuthStore {
 
     /// The CLI keeps a pasted API key in the same file. This sign-in mode promises not to use API billing.
     private static func isAPIKey(scopeKey: String, authMode: String?) -> Bool {
-        scopeKey == "xai::api_key" || authMode?.lowercased().replacingOccurrences(of: "_", with: "") == "apikey"
+        scopeKey.hasSuffix("api_key") || authMode?.lowercased().filter(\.isLetter) == "apikey"
     }
 
     func keySnapshot(from entries: [GrokCLIAuthLoadedEntry]) -> [String: String] {

@@ -155,12 +155,26 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         }
 
         let previous = store.keySnapshot(from: entries)
-        try await self.refreshCLISession(authPath: store.resolvePath())
+        do {
+            try await self.refreshCLISession(authPath: store.resolvePath())
+        } catch {
+            guard let refused = self.liveRefusedEntry(in: entries) else { throw error }
+            return store.credential(from: refused)
+        }
 
-        guard let refreshed = try? store.loadEntries(),
-              let next = self.pick(from: refreshed, previousKeys: previous), !next.isExpired
-        else { throw GrokSTTError.grokSessionExpired }
-        return store.credential(from: next)
+        let refreshed = (try? store.loadEntries()) ?? []
+        if let next = self.pick(from: refreshed, previousKeys: previous), !next.isExpired {
+            return store.credential(from: next)
+        }
+        guard let refused = self.liveRefusedEntry(in: refreshed) else { throw GrokSTTError.grokSessionExpired }
+        return store.credential(from: refused)
+    }
+
+    /// The last resort when nothing else can be renewed. xAI may have refused it only for a moment.
+    private func liveRefusedEntry(in entries: [GrokCLIAuthLoadedEntry]) -> GrokCLIAuthLoadedEntry? {
+        let refused = self.lock.withLock { self.refusedByXAI }
+        let live = entries.filter { !$0.isExpired && Self.matches($0, refused) }
+        return self.dependencies.authStore.pick(from: live, previousKeys: [:], exclude: nil)
     }
 
     private func refreshCLISession(authPath: String) async throws {

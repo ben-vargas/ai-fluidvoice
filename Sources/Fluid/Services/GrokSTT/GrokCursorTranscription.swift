@@ -287,8 +287,16 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
             }
             let tail = try await self.text(of: rest, credential: credential)
             if tail.isEmpty, !previous.text.isEmpty, !GrokCursorTranscription.isSilent(rest) {
-                // Sound without words: keep what was heard, and don't claim the preview covers the new audio.
-                self.lock.withLock { (self.settledText, self.settledBytes) = (settled, settledEnd) }
+                // Sound without words: don't claim the preview covers it. What was just settled may still be new.
+                if settledEnd > settledBytes {
+                    let isNew = Double(settledEnd) / Double(Self.bytesPerSecond) > previous.heardThrough
+                    self.publish(
+                        text: isNew ? settled : previous.text,
+                        heard: isNew ? settledEnd : Int(previous.heardThrough * Double(Self.bytesPerSecond)),
+                        settled: settled,
+                        settledBytes: settledEnd
+                    )
+                }
                 return Self.shortestInterval
             }
             self.publish(text: Self.joined(settled, tail), heard: total, settled: settled, settledBytes: settledEnd)

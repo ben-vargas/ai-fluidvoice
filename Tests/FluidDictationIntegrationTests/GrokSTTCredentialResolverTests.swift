@@ -279,6 +279,45 @@ final class GrokSTTCredentialResolverTests: XCTestCase {
         XCTAssertEqual(only.bearer, "refused")
     }
 
+    /// xAI can refuse a sign-in for a moment. It must stay usable once the other one can't be renewed.
+    func testRefusedSignInIsTheLastResort() async throws {
+        let files = MemoryGrokSTTFileSystem()
+        let session = { (key: String, client: String, expires: TimeInterval) in
+            String(bytes: self.sessionJSON(key: key, expiresFromNow: expires), encoding: .utf8)?
+                .replacingOccurrences(of: "client-a", with: client).dropFirst().dropLast(2) ?? ""
+        }
+        let write = { (sessions: [Substring]) in
+            files.files[self.authPath] = Data("{\(sessions.joined(separator: ","))}".utf8)
+        }
+        files.executables.insert("/Users/test/.grok/bin/grok")
+        let refresh = CountingGrokCLIRefresh()
+        let resolver = self.makeResolver(
+            mode: .grokCLISession, apiKeys: InMemoryGrokSTTAPIKeyStore(), files: files, refresh: refresh
+        )
+        write([session("first", "one", 3600), session("second", "two", 3600)])
+        let recovered = try await resolver.resolveCredentialAfterUnauthorized(
+            rejectedBearerFingerprint: GrokSTTCredential.fingerprint("first")
+        )
+        XCTAssertEqual(recovered.bearer, "second")
+
+        // The other one expires, and the CLI doesn't renew it.
+        write([session("first", "one", 3600), session("second", "two", -60)])
+        let unrenewed = try await resolver.resolveCredential()
+        XCTAssertEqual(unrenewed.bearer, "first")
+        XCTAssertEqual(refresh.spawnCount, 1)
+
+        // Or the CLI removes it.
+        refresh.onRefresh = { write([session("first", "one", 3600)]) }
+        let removed = try await resolver.resolveCredential()
+        XCTAssertEqual(removed.bearer, "first")
+
+        // Or the CLI is gone.
+        write([session("first", "one", 3600), session("second", "two", -60)])
+        files.executables = []
+        let withoutCLI = try await resolver.resolveCredential()
+        XCTAssertEqual(withoutCLI.bearer, "first")
+    }
+
     /// The whole path of a live preview whose xAI sign-in is refused: socket, recovery, Cursor.
     @MainActor
     func testRefusedXAISignInMovesTheLivePreviewToCursor() async throws {

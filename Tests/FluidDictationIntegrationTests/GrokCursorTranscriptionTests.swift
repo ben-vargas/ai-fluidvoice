@@ -58,8 +58,10 @@ final class GrokCursorTranscriptionTests: XCTestCase {
         XCTAssertEqual(self.store([key]).sessionStatus(), .empty)
         XCTAssertTrue(try XCTUnwrap(self.store([key, self.cursorEntry()]).preferredEntry()).service.isCursor)
         var renamed = self.xaiEntry(expiresIn: 3600)
-        renamed.value["auth_mode"] = "api_key"
-        XCTAssertEqual(self.store([renamed]).sessionStatus(), .empty)
+        for mode in ["api_key", "api-key", "ApiKey"] {
+            renamed.value["auth_mode"] = mode
+            XCTAssertEqual(self.store([renamed]).sessionStatus(), .empty, mode)
+        }
     }
 
     func testLiveXAISessionIsPreferredAndExpiredOneIsNot() throws {
@@ -331,6 +333,23 @@ final class GrokCursorTranscriptionTests: XCTestCase {
         }
     }
 
+    /// Words that came in just before the cut must show even while only room noise follows them.
+    func testPreviewShowsNewlySettledWordsBeforeNoise() async throws {
+        let calls = CallLog(replies: ["one", "one send", "", ""])
+        let session = GrokCursorPreviewSession(resolver: self.cursorResolver(), transcribe: calls.transcribe)
+        session.append(pcm16: self.speech(seconds: 17))
+        _ = await session.update(credential: self.cursorCredential)
+        // A pause at 19 s is where the clip is cut.
+        session.append(pcm16: self.speech(seconds: 1.9) + Data(count: 6400) + self.speech(seconds: 1.4))
+        _ = await session.update(credential: self.cursorCredential)
+        XCTAssertEqual(session.livePreview.text, "one send")
+        XCTAssertEqual(session.livePreview.heardThrough, 19, accuracy: 0.1)
+        session.append(pcm16: self.speech(seconds: 1))
+        _ = await session.update(credential: self.cursorCredential)
+        XCTAssertEqual(session.livePreview.text, "one send")
+        XCTAssertEqual(session.livePreview.heardThrough, 19, accuracy: 0.1, "the noise isn't covered")
+    }
+
     /// A clip is settled for good, so one that had words and comes back empty is asked for again, once.
     func testPreviewAsksAgainBeforeSettlingAnEmptyClip() async {
         for (replies, expected) in [
@@ -427,6 +446,35 @@ final class GrokCursorTranscriptionTests: XCTestCase {
         XCTAssertEqual(preview.text, "live")
         XCTAssertEqual(made.count, 2)
         await controller.cancel(generation: 1)
+    }
+
+    /// A replacement that is refused too ends the preview instead of starting over. The final upload still runs.
+    func testDictationReplacesItsSessionOnlyOnce() async throws {
+        // A socket refuses Cursor's sign-in, and a Cursor preview refuses xAI's.
+        for isSocket in [true, false] {
+            let resolver = isSocket ? self.cursorResolver() : RecordingGrokSTTResolver(source: .grokCLISession)
+            let made = TestCounter()
+            let controller = GrokSTTDictationController(
+                makeSession: { configuration in
+                    made.increment()
+                    return isSocket
+                        ? GrokSTTWebSocketSession(
+                            configuration: configuration, resolver: resolver, transport: FakeGrokSTTWebSocketTransport()
+                        )
+                        : GrokCursorPreviewSession(resolver: resolver, transcribe: CallLog(replies: []).transcribe)
+                },
+                transcribeREST: { _, _ in "final" }
+            )
+            let configuration = GrokSTTDictationController.Configuration(languageCode: "en", keyterms: [])
+            let samples = [Float](repeating: 0.3, count: 16_000)
+            for _ in 0..<40 {
+                _ = await controller.preview(samples, generation: 1, configuration: configuration)
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+            XCTAssertEqual(made.count, 2)
+            let text = try await controller.finish(samples, generation: 1, configuration: configuration)
+            XCTAssertEqual(text, "final")
+        }
     }
 
     func testPreviewSkipsSilenceAndStopsOnlyWhenItCannotRecover() async {
