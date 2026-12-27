@@ -366,7 +366,12 @@ final class GrokCursorTranscriptionTests: XCTestCase {
         )
         backlog.append(pcm16: self.speech(seconds: 19) + Data(count: 6400) + self.speech(seconds: 21))
         _ = await backlog.update(credential: self.cursorCredential)
-        XCTAssertEqual(backlog.livePreview.text, "hello send")
+        for _ in 0..<2 {
+            XCTAssertEqual(backlog.livePreview.text, "hello send")
+            XCTAssertEqual(backlog.livePreview.heardThrough, 19.1, accuracy: 0.1)
+            backlog.append(pcm16: self.speech(seconds: 21))
+            _ = await backlog.update(credential: self.cursorCredential)
+        }
         XCTAssertEqual(backlog.livePreview.heardThrough, 19.1, accuracy: 0.1)
     }
 
@@ -396,6 +401,18 @@ final class GrokCursorTranscriptionTests: XCTestCase {
         _ = await session.update(credential: self.cursorCredential)
         XCTAssertEqual(calls.byteCounts.count, settled + 1, "only the unsettled end is sent again")
         XCTAssertEqual(session.livePreview.text, "hello")
+    }
+
+    /// Words settled before a doubtful clip must still show once that clip turns out to be noise.
+    func testWordsSettledBeforeADoubtfulClipAreShown() async {
+        let calls = CallLog(replies: ["hello", "hello there", "", "", ""])
+        let session = GrokCursorPreviewSession(resolver: self.cursorResolver(), transcribe: calls.transcribe)
+        session.append(pcm16: self.speech(seconds: 10))
+        _ = await session.update(credential: self.cursorCredential)
+        session.append(pcm16: self.speech(seconds: 9) + Data(count: 6400) + self.speech(seconds: 21))
+        for _ in 0..<2 { _ = await session.update(credential: self.cursorCredential) }
+        XCTAssertEqual(session.livePreview.text, "hello there")
+        XCTAssertEqual(session.livePreview.heardThrough, 19.1, accuracy: 0.1)
     }
 
     /// A clip is settled for good, so one that had words and comes back empty is asked for again, once.

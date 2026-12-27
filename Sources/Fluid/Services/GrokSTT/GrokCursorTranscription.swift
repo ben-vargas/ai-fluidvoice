@@ -178,6 +178,8 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
     private var pcm = Data()
     private var settledText = ""
     private var settledBytes = 0
+    /// Where the last settled clip with words ended.
+    private var settledWordsBytes = 0
     /// Where a clip that should have had words came back empty, to ask once more before settling it.
     private var doubtfulBytes: Int?
     private var preview = GrokSTTLivePreview(text: "", heardThrough: 0)
@@ -260,8 +262,8 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
     /// Transcribes the audio that arrived since the last update. Returns the wait before the next one,
     /// or `nil` when the preview is over.
     func update(credential: GrokSTTCredential) async -> Double? {
-        let (audio, settledText, settledBytes, previous) = self.lock.withLock {
-            (Data(self.pcm.dropFirst(self.settledBytes)), self.settledText, self.settledBytes, self.preview)
+        let (audio, settledText, settledBytes, settledWordsBytes, previous) = self.lock.withLock {
+            (Data(self.pcm.dropFirst(self.settledBytes)), self.settledText, self.settledBytes, self.settledWordsBytes, self.preview)
         }
         let total = settledBytes + audio.count
         let seconds = Double(audio.count) / Double(Self.bytesPerSecond)
@@ -271,7 +273,7 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
         do {
             var settled = settledText
             var settledEnd = settledBytes
-            var wordsEnd = settledBytes
+            var wordsEnd = settledWordsBytes
             var rest = audio
             let limit = Self.settleSeconds * Self.bytesPerSecond
             while rest.count > limit {
@@ -280,7 +282,7 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
                 let words = try await self.text(of: clip, credential: credential)
                 if words.isEmpty, previous.text != settledText, !GrokCursorTranscription.isSilent(clip), self.isFirstDoubt(at: settledEnd) {
                     // Clips settled on the way here stay settled, so every retry gets further.
-                    self.lock.withLock { (self.settledText, self.settledBytes) = (settled, settledEnd) }
+                    self.lock.withLock { self.settle(settled, bytes: settledEnd, wordsBytes: wordsEnd) }
                     return Self.shortestInterval
                 }
                 settled = Self.joined(settled, words)
@@ -299,12 +301,13 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
                         text: isNew ? settled : previous.text,
                         heard: isNew ? wordsEnd : covered,
                         settled: settled,
-                        settledBytes: settledEnd
+                        settledBytes: settledEnd,
+                        wordsBytes: wordsEnd
                     )
                 }
                 return Self.shortestInterval
             }
-            self.publish(text: Self.joined(settled, tail), heard: total, settled: settled, settledBytes: settledEnd)
+            self.publish(text: Self.joined(settled, tail), heard: total, settled: settled, settledBytes: settledEnd, wordsBytes: wordsEnd)
             return min(Self.longestInterval, max(Self.shortestInterval, seconds / 8))
         } catch {
             if Task.isCancelled || self.lock.withLock({ self.isClosed }) { return nil }
@@ -338,11 +341,17 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
         }
     }
 
-    private func publish(text: String, heard: Int, settled: String, settledBytes: Int) {
+    /// Call with the lock held.
+    private func settle(_ text: String, bytes: Int, wordsBytes: Int) {
+        self.settledText = text
+        self.settledBytes = bytes
+        self.settledWordsBytes = wordsBytes
+    }
+
+    private func publish(text: String, heard: Int, settled: String, settledBytes: Int, wordsBytes: Int) {
         let handler: (@MainActor (String) -> Void)? = self.lock.withLock {
             guard !self.isClosed else { return nil }
-            self.settledText = settled
-            self.settledBytes = settledBytes
+            self.settle(settled, bytes: settledBytes, wordsBytes: wordsBytes)
             self.preview = GrokSTTLivePreview(text: text, heardThrough: Double(heard) / Double(Self.bytesPerSecond))
             return text.isEmpty ? nil : self.partialHandler
         }
