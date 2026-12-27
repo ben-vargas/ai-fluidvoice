@@ -298,6 +298,10 @@ struct CustomDictionaryView: View {
         }
         .onChange(of: self.settings.selectedSpeechModel) { _, model in
             // This page stays alive while another is shown, so the engine can change under the wizard.
+            if model.isCloudEngine, self.trainingRestart.isWaiting {
+                self.trainingRestart.cancel()
+                self.isAutomaticTrainingEnabled = false
+            }
             if !self.isTrainingBusy { self.wizardStep = self.wizardStep.orSpelling(with: model) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .parakeetVocabularyDidChange)) { _ in
@@ -473,6 +477,8 @@ struct CustomDictionaryView: View {
                     onRedo: {
                         guard !self.isTrainingRecording, !self.isTrainingProcessing, !self.isTrainingStarting else { return }
                         self.resetTraining(keepingWord: true)
+                        // The review is empty now, so Back from typing must not return to it.
+                        self.wizardStep = .spelling
                         self.showLearningStep(.recording)
                     },
                     wordFocusRequest: self.newWordFocusRequest,
@@ -1577,6 +1583,8 @@ struct CustomDictionaryView: View {
     private func startTrainingSample() async {
         guard !self.settings.selectedSpeechModel.isCloudEngine, self.isAutomaticTrainingEnabled, self.canRecordTrainingSample else {
             self.isAutomaticTrainingEnabled = false
+            // The engine may have changed during the last try.
+            self.wizardStep = self.wizardStep.orSpelling(with: self.settings.selectedSpeechModel)
             return
         }
         self.isTrainingActive = true

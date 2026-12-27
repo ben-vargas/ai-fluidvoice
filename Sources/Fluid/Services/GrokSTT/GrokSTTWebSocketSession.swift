@@ -991,8 +991,16 @@ nonisolated struct GrokSTTEventTiming: Decodable {
             value.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         }
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        self.start = try usable(values.decodeIfPresent(Double.self, forKey: .start)) ?? 0
-        self.duration = try usable(values.decodeIfPresent(Double.self, forKey: .duration))
+        /// Absent is fine, but a value that makes no sense means none of the timing can be trusted.
+        func trusted(_ key: CodingKeys) throws -> Double? {
+            guard let value = try values.decodeIfPresent(Double.self, forKey: key) else { return nil }
+            guard let good = usable(value) else {
+                throw DecodingError.dataCorruptedError(forKey: key, in: values, debugDescription: "Not a time")
+            }
+            return good
+        }
+        self.start = try trusted(.start) ?? 0
+        self.duration = try trusted(.duration)
         let words = try values.decodeIfPresent([Word].self, forKey: .words) ?? []
         self.firstWordStart = words.compactMap { usable($0.start) }.min()
         self.lastWordEnd = words.compactMap { usable($0.end) }.max()

@@ -32,6 +32,11 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
     static let meetingTimeoutCap: TimeInterval = 600
     static let maxFileBytes = 500 * 1024 * 1024
 
+    /// Dictation timeout: one minute, and more for a dictation over ten minutes, which xAI needs longer to answer.
+    static func dictationTimeout(durationSeconds: TimeInterval) -> TimeInterval {
+        min(self.meetingTimeoutCap, max(self.dictationTimeout, durationSeconds / 10))
+    }
+
     /// Meetings timeout: `min(600, 30 + 2 * durationSeconds)`. Unknown/non-positive duration uses the cap.
     static func meetingTimeout(durationSeconds: TimeInterval) -> TimeInterval {
         guard durationSeconds.isFinite, durationSeconds > 0 else {
@@ -103,19 +108,20 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
         languageCode: String?,
         keyterms: [String] = [],
         credential: GrokSTTCredential? = nil,
-        timeout: TimeInterval = GrokSTTRESTClient.dictationTimeout
+        timeout: TimeInterval? = nil
     ) async throws -> String {
         if samples.isEmpty {
             throw GrokSTTError.invalidAudio
         }
         let wav = GrokSTTAudioConverter.wav(fromFloat32: samples)
+        let seconds = Double(samples.count) / Double(GrokSTTAudioConverter.sampleRate)
         return try await self.transcribeWAV(
             wav,
             filename: "dictation.wav",
             languageCode: languageCode,
             keyterms: keyterms,
             credential: credential,
-            timeout: timeout
+            timeout: timeout ?? Self.dictationTimeout(durationSeconds: seconds)
         )
     }
 

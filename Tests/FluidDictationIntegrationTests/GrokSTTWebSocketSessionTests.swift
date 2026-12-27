@@ -142,7 +142,9 @@ final class GrokSTTWebSocketSessionTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(heard(rounded)), 5.4, accuracy: 0.001)
         // A word can't end after its event does.
         XCTAssertEqual(try XCTUnwrap(heard(#"{"start": 0, "duration": 2, "words": [{"start": 1, "end": 90}]}"#)), 2.4, accuracy: 0.001)
-        XCTAssertNil(try heard(#"{"start": 0, "duration": -1}"#))
+        // Nonsense in the event's own times costs all of its timing.
+        XCTAssertThrowsError(try heard(#"{"start": 0, "duration": -1, "words": [{"start": 1, "end": 90}]}"#))
+        XCTAssertThrowsError(try heard(#"{"start": -1, "duration": 2}"#))
         XCTAssertNil(try heard(#"{"start": 0, "duration": 2}"#, final: false))
     }
 
