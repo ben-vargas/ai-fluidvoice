@@ -7,6 +7,7 @@ nonisolated struct GrokCLIAuthEntry: Decodable, Equatable {
     let oidc_client_id: String?
     let email: String?
     let api_origin: String?
+    let auth_mode: String?
 
     /// Explicitly NO refresh_token. A coding key for it must not exist.
     /// JSONDecoder ignores unknown keys by default — a store that contains
@@ -18,6 +19,7 @@ nonisolated struct GrokCLIAuthEntry: Decodable, Equatable {
         case oidc_client_id
         case email
         case api_origin
+        case auth_mode
     }
 
     init(
@@ -26,7 +28,8 @@ nonisolated struct GrokCLIAuthEntry: Decodable, Equatable {
         oidc_issuer: String? = nil,
         oidc_client_id: String? = nil,
         email: String? = nil,
-        api_origin: String? = nil
+        api_origin: String? = nil,
+        auth_mode: String? = nil
     ) {
         self.key = key
         self.expires_at = expires_at
@@ -34,6 +37,7 @@ nonisolated struct GrokCLIAuthEntry: Decodable, Equatable {
         self.oidc_client_id = oidc_client_id
         self.email = email
         self.api_origin = api_origin
+        self.auth_mode = auth_mode
     }
 
     init(from decoder: Decoder) throws {
@@ -44,6 +48,7 @@ nonisolated struct GrokCLIAuthEntry: Decodable, Equatable {
         self.oidc_client_id = try container.decodeIfPresent(String.self, forKey: .oidc_client_id)
         self.email = try container.decodeIfPresent(String.self, forKey: .email)
         self.api_origin = try container.decodeIfPresent(String.self, forKey: .api_origin)
+        self.auth_mode = try container.decodeIfPresent(String.self, forKey: .auth_mode)
     }
 }
 
@@ -195,7 +200,7 @@ nonisolated struct GrokCLIAuthStore {
         for scopeKey in keys {
             guard let entry = object[scopeKey] else { continue }
             let trimmedKey = entry.key.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedKey.isEmpty,
+            guard !trimmedKey.isEmpty, !Self.isAPIKey(scopeKey: scopeKey, authMode: entry.auth_mode),
                   let service = GrokCursorTranscription.service(
                       scopeKey: scopeKey,
                       issuer: entry.oidc_issuer,
@@ -260,6 +265,11 @@ nonisolated struct GrokCLIAuthStore {
             }
         }
         return best
+    }
+
+    /// The CLI keeps a pasted API key in the same file. This sign-in mode promises not to use API billing.
+    private static func isAPIKey(scopeKey: String, authMode: String?) -> Bool {
+        scopeKey == "xai::api_key" || authMode?.lowercased().replacingOccurrences(of: "_", with: "") == "apikey"
     }
 
     func keySnapshot(from entries: [GrokCLIAuthLoadedEntry]) -> [String: String] {

@@ -20,7 +20,22 @@ final nonisolated class GrokSTTURLSessionHTTPClient: GrokSTTHTTPPerforming, @unc
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await self.session.data(for: request)
+        try await self.session.data(for: request, delegate: GrokSTTRedirectRefusal.shared)
+    }
+}
+
+/// The bearer and the recording go only to the service they were addressed to, so redirects are not followed.
+private final nonisolated class GrokSTTRedirectRefusal: NSObject, URLSessionTaskDelegate {
+    static let shared = GrokSTTRedirectRefusal()
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }
 
@@ -222,13 +237,16 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
         languageCode: String?,
         keyterms: [String],
         credential: GrokSTTCredential?,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        needsXAI: Bool = false
     ) async throws -> GrokSTTRESTTranscript {
         var current = try await self.initialCredential(credential)
         var didRetryUnauthorized = false
         while true {
             do {
                 if case let .cursor(origin) = current.service {
+                    // Checked on every try: recovering from a 401 can turn up a Cursor session.
+                    guard !needsXAI else { throw GrokSTTError.needsXAISignIn }
                     return try await self.sendToCursor(
                         file: file,
                         origin: origin,
@@ -264,16 +282,15 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
         keyterms: [String],
         timeout: TimeInterval
     ) async throws -> GrokSTTRESTTranscript {
-        let credential = try await self.resolver.resolveCredential()
-        guard !credential.service.isCursor else { throw GrokSTTError.needsXAISignIn }
-        return try await self.sendFileWithUnauthorizedRetry(
+        try await self.sendFileWithUnauthorizedRetry(
             file: file,
             filename: "meeting.wav",
             mimeType: "audio/wav",
             languageCode: languageCode,
             keyterms: keyterms,
-            credential: credential,
-            timeout: timeout
+            credential: nil,
+            timeout: timeout,
+            needsXAI: true
         )
     }
 

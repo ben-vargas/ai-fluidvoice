@@ -1419,7 +1419,7 @@ nonisolated enum MeetingModelValidationError: LocalizedError, Equatable {
         case let .unsupportedSchema(version):
             return "Unsupported meeting schema version \(version)."
         case .unsupportedLanguage:
-            return "Choose a language supported by your current model in Recording settings. For a Grok-only language, select Grok Speech in Speech & AI."
+            return "Choose a language supported by your current model in Recording settings. For a Grok-only language, set up Grok Speech with an xAI sign-in in Speech & AI."
         case .missingMicrophone:
             return "A microphone must be selected."
         case .missingOnlineApplication:

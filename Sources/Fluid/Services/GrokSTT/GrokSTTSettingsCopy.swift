@@ -9,9 +9,9 @@ nonisolated enum GrokSTTSettingsCopy {
     }
 
     static let cardDescription =
-        "Live cloud dictation from xAI. Dictation, file and meeting audio is sent to xAI (api.x.ai/v1/stt), " +
-        "or to Cursor if that is how the grok CLI signed you in, " +
-        "so this is opt-in and not local-first."
+        "Live cloud dictation from xAI. Dictation and file audio is sent to xAI (api.x.ai/v1/stt), or to Cursor if that " +
+        "is how the grok CLI signed you in. Meeting audio goes to xAI, or stays on this Mac with a Cursor sign-in. " +
+        "This is opt-in and not local-first."
 
     static let meetingLanguageFallback =
         "Meetings in a language Grok doesn't support are transcribed on this Mac instead."
@@ -40,7 +40,7 @@ nonisolated enum GrokSTTSettingsCopy {
     }
 
     static let dictionaryTraining =
-        "Grok can't learn from recordings. It uses your saved words as hints, so type the wrong versions here, or " +
+        "Grok can't learn from recordings. With an xAI sign-in it uses your saved words as hints. Type the wrong versions here, or " +
         "switch to a local speech model to record your pronunciation."
 
     static let clientKeyDeviation =

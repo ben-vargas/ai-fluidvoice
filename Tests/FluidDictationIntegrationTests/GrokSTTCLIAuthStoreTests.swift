@@ -171,7 +171,7 @@ final class GrokSTTCLIAuthStoreTests: XCTestCase {
     func testParserHasNoRefreshTokenCodingKey() {
         let keys = GrokCLIAuthEntry.CodingKeys.allCases.map(\.rawValue)
         XCTAssertFalse(keys.contains("refresh_token"))
-        XCTAssertEqual(keys, ["key", "expires_at", "oidc_issuer", "oidc_client_id", "email", "api_origin"])
+        XCTAssertEqual(keys, ["key", "expires_at", "oidc_issuer", "oidc_client_id", "email", "api_origin", "auth_mode"])
     }
 
     func testParserSkipsMissingKeyAndIgnoresRefreshToken() throws {

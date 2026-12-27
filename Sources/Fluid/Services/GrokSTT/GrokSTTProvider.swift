@@ -142,6 +142,9 @@ final class GrokSTTProvider: LiveSessionTranscriptionProvider {
             return ASRTranscriptionResult(text: text)
         } catch GrokSTTError.emptyTranscript {
             return ASRTranscriptionResult(text: "", confidence: 0)
+        } catch GrokSTTError.unsupportedFile {
+            // The sign-in became a Cursor one as it was refreshed, and Cursor takes only WAV.
+            return try await self.transcribeDecodedFile(at: fileURL, configuration: configuration)
         }
     }
 

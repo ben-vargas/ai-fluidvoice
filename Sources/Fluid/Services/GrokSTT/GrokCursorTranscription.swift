@@ -24,10 +24,11 @@ nonisolated enum GrokCursorTranscription {
 
     /// `nil` when the entry is not one this app can use, so its token is never sent anywhere.
     static func service(scopeKey: String, issuer: String?, apiOrigin: String?) -> GrokSTTService? {
-        guard scopeKey.hasPrefix("cursor::") || self.isHost(issuer.flatMap(URL.init(string:)), within: "cursor.com") else {
-            return .xai
-        }
-        guard scopeKey == self.sessionScope else { return nil }
+        let issuedByCursor = self.isHost(issuer.flatMap(URL.init(string:)), within: "cursor.com")
+        let servedByCursor = self.isHost(apiOrigin.flatMap(URL.init(string:)), within: "cursor.sh")
+        guard scopeKey.hasPrefix("cursor::") || issuedByCursor || servedByCursor else { return .xai }
+        // Anything that only partly looks like a Cursor session could belong to either service.
+        guard scopeKey == self.sessionScope, issuedByCursor || (issuer ?? "").isEmpty else { return nil }
         guard let apiOrigin, !apiOrigin.isEmpty else { return .cursor(origin: self.defaultOrigin) }
         guard let url = URL(string: apiOrigin), url.scheme == "https", self.isHost(url, within: "cursor.sh") else { return nil }
         return .cursor(origin: url)
@@ -144,7 +145,7 @@ nonisolated enum GrokCursorTranscription {
 }
 
 /// Live preview for a Cursor sign-in. Cursor can't stream, so the recording so far is transcribed again
-/// every second or so, as the CLI does. After 45 seconds the settled part is kept and only newer audio is sent.
+/// every second or so, as the CLI does. After 20 seconds the settled part is kept and only newer audio is sent.
 ///
 /// `finish` returns nothing on purpose: `GrokSTTDictationController` then uploads the whole recording
 /// once, so the final text never depends on where the preview happened to be.
@@ -154,7 +155,9 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
     static let bytesPerSecond = GrokSTTAudioConverter.sampleRate * 2
     static let firstClipSeconds: Double = 0.6
     static let shortestInterval: Double = 0.8
-    static let settleSeconds = 45
+    /// Spoken Send waits only four seconds for the preview to catch up with the last voice it heard.
+    static let longestInterval: Double = 1.5
+    static let settleSeconds = 20
 
     private let resolver: any GrokSTTCredentialResolving
     private let transcribe: Transcriber
@@ -255,15 +258,15 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
             var settledEnd = settledBytes
             var rest = audio
             let limit = Self.settleSeconds * Self.bytesPerSecond
-            if audio.count > limit {
-                let cut = GrokCursorTranscription.quietCut(in: audio, from: limit * 3 / 4, to: limit)
-                settled = try await Self.joined(settled, self.text(of: Data(audio.prefix(cut)), credential: credential))
+            while rest.count > limit {
+                let cut = GrokCursorTranscription.quietCut(in: rest, from: limit * 3 / 4, to: limit)
+                settled = try await Self.joined(settled, self.text(of: Data(rest.prefix(cut)), credential: credential))
                 settledEnd += cut
-                rest = Data(audio.dropFirst(cut))
+                rest = Data(rest.dropFirst(cut))
             }
             let text = try await Self.joined(settled, self.text(of: rest, credential: credential))
             self.publish(text: text, heard: total, settled: settled, settledBytes: settledEnd)
-            return max(Self.shortestInterval, seconds / 8)
+            return min(Self.longestInterval, max(Self.shortestInterval, seconds / 8))
         } catch {
             let failure = GrokSTTTransportErrorMapper.map(error)
             GrokSTTLog.info("cursor_preview failed error=\(String(describing: failure))")
@@ -313,13 +316,17 @@ nonisolated enum GrokSTTSavedSignIn {
 
     private static let state = NSLock()
     private nonisolated(unsafe) static var cached = State()
+    private nonisolated(unsafe) static var fixed: Bool? = NSClassFromString("XCTestCase") == nil ? nil : false
+
     /// Unit tests run in the Debug app on a real Mac, whose own sign-in must not decide their outcome.
-    private static let isUnderTest = NSClassFromString("XCTestCase") != nil
+    static func fixForTesting(usesCursor: Bool) {
+        self.state.withLock { self.fixed = usesCursor }
+    }
 
     /// Views ask while drawing, so the file is read at most once a second.
     static var usesCursor: Bool {
-        guard !self.isUnderTest else { return false }
-        return self.state.withLock {
+        self.state.withLock {
+            if let fixed = self.fixed { return fixed }
             let now = ProcessInfo.processInfo.systemUptime
             if now - self.cached.checkedAt >= 1 {
                 self.cached = State(checkedAt: now, isCursor: GrokSTTCredentialResolver.shared.usesCursorSession)

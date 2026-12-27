@@ -37,8 +37,24 @@ final class GrokCursorTranscriptionTests: XCTestCase {
         for scope in ["cursor::api_key", "cursor::xai_api_key"] {
             XCTAssertEqual(self.store([self.cursorEntry(scope: scope)]).sessionStatus(), .empty, scope)
         }
-        // A Cursor token under another name is still not xAI's.
+        // A Cursor token under another name is still not xAI's, and mixed signals belong to neither.
         XCTAssertNil(self.store([self.cursorEntry(scope: "https://cursor.com::client")]).preferredEntry())
+        XCTAssertNil(self.store([self.cursorEntry(issuer: "https://auth.x.ai")]).preferredEntry())
+        XCTAssertNil(self.store([self.cursorEntry(issuer: "https://auth.x.ai", origin: nil)]).preferredEntry())
+        var xai = self.xaiEntry(expiresIn: 3600)
+        xai.value["api_origin"] = "https://api2.cursor.sh"
+        XCTAssertNil(self.store([xai]).preferredEntry())
+    }
+
+    /// This sign-in mode is for subscriptions: an API key in the same file must not be billed.
+    func testStoredAPIKeyIsNeverUsed() throws {
+        var key = self.xaiEntry(expiresIn: 3600)
+        key.scope = "xai::api_key"
+        XCTAssertEqual(self.store([key]).sessionStatus(), .empty)
+        XCTAssertTrue(try XCTUnwrap(self.store([key, self.cursorEntry()]).preferredEntry()).service.isCursor)
+        var renamed = self.xaiEntry(expiresIn: 3600)
+        renamed.value["auth_mode"] = "api_key"
+        XCTAssertEqual(self.store([renamed]).sessionStatus(), .empty)
     }
 
     func testLiveXAISessionIsPreferredAndExpiredOneIsNot() throws {
@@ -113,10 +129,51 @@ final class GrokCursorTranscriptionTests: XCTestCase {
     func testLongRecordingIsSentInOrderAsSeveralClips() async throws {
         let http = CursorHTTP(replies: ["one", "", "three"])
         let client = GrokSTTRESTClient(resolver: self.cursorResolver(), http: http)
-        let samples = [Float](repeating: 0.2, count: 16_000 * (GrokCursorTranscription.maxClipSeconds * 2 + 60))
+        let samples = (0..<(16_000 * (GrokCursorTranscription.maxClipSeconds * 2 + 60))).map { 0.2 + Float($0 % 7919) / 100_000 }
         let text = try await client.transcribePCM(samples, languageCode: nil)
         XCTAssertEqual(text, "one three")
         XCTAssertEqual(http.requests.count, 3)
+        // Tag, a four-byte length and the WAV header come before the samples; the type field comes after.
+        let sent = http.requests.compactMap(\.httpBody).map { $0.dropFirst(5 + 44).dropLast(11) }.reduce(Data(), +)
+        XCTAssertTrue(sent == GrokSTTAudioConverter.pcm16LE(fromFloat32: samples), "every sample once, in order")
+    }
+
+    /// xAI refusing its own sign-in must not hand a meeting to Cursor. Dictation may go there.
+    func testRecoveredCursorSessionTakesDictationButNotMeetings() async throws {
+        for (status, reply) in [(401, "{}"), (400, #"{"error":"Incorrect API key provided."}"#)] {
+            let resolver = RecordingGrokSTTResolver(source: .grokCLISession)
+            resolver.alternate = self.cursorCredential
+            let meeting = CursorHTTP(replies: ["leaked"], xaiFailure: (status, reply))
+            do {
+                _ = try await GrokSTTRESTClient(resolver: resolver, http: meeting)
+                    .transcribePCMWithWords([0.2, 0.2], languageCode: "en", timeout: 5)
+                XCTFail("must not be transcribed")
+            } catch {
+                XCTAssertEqual(error as? GrokSTTError, .needsXAISignIn)
+            }
+            XCTAssertEqual(meeting.requests.compactMap { $0.url?.host() }, ["api.x.ai"])
+
+            let dictation = CursorHTTP(replies: ["hello"], xaiFailure: (status, reply))
+            let text = try await GrokSTTRESTClient(resolver: resolver, http: dictation).transcribePCM([0.2, 0.2], languageCode: "en")
+            XCTAssertEqual(text, "hello")
+            XCTAssertEqual(
+                dictation.requests.map { "\($0.url?.host() ?? "") \($0.value(forHTTPHeaderField: "Authorization") ?? "")" },
+                ["api.x.ai Bearer xai-stt-test-key", "api2.cursor.sh Bearer cursor-token"]
+            )
+        }
+    }
+
+    @MainActor
+    func testMeetingsStayLocalWithACursorSession() {
+        GrokSTTSavedEngine.isFollowed = true
+        defer {
+            GrokSTTSavedEngine.isFollowed = false
+            GrokSTTSavedSignIn.fixForTesting(usesCursor: false)
+        }
+        XCTAssertNotNil(GrokMeetingBackends.backendIDForSavedEngine(languageCode: "en", selectedModel: .grokSTT))
+        GrokSTTSavedSignIn.fixForTesting(usesCursor: true)
+        XCTAssertNil(GrokMeetingBackends.backendIDForSavedEngine(languageCode: "en", selectedModel: .grokSTT))
+        XCTAssertFalse(GrokMeetingCaptions.isGrokSelected)
     }
 
     func testSilenceIsAnEmptyTranscript() async {
@@ -177,15 +234,72 @@ final class GrokCursorTranscriptionTests: XCTestCase {
     func testPreviewSettlesLongAudioInsteadOfResendingIt() async throws {
         let calls = CallLog(replies: ["settled", "rest", "rest more"])
         let session = GrokCursorPreviewSession(resolver: self.cursorResolver(), transcribe: calls.transcribe)
-        session.append(pcm16: self.speech(seconds: 50))
+        session.append(pcm16: self.speech(seconds: 25))
         _ = await session.update(credential: self.cursorCredential)
-        XCTAssertEqual(session.livePreview, GrokSTTLivePreview(text: "settled rest", heardThrough: 50))
-        XCTAssertEqual(calls.byteCounts.reduce(0, +), 50 * 32_000)
+        XCTAssertEqual(session.livePreview, GrokSTTLivePreview(text: "settled rest", heardThrough: 25))
+        XCTAssertEqual(calls.byteCounts.reduce(0, +), 25 * 32_000)
 
         session.append(pcm16: self.speech(seconds: 2))
         _ = await session.update(credential: self.cursorCredential)
-        XCTAssertEqual(session.livePreview, GrokSTTLivePreview(text: "settled rest more", heardThrough: 52))
-        XCTAssertLessThan(try XCTUnwrap(calls.byteCounts.last), 20 * 32_000)
+        XCTAssertEqual(session.livePreview, GrokSTTLivePreview(text: "settled rest more", heardThrough: 27))
+        XCTAssertLessThan(try XCTUnwrap(calls.byteCounts.last), 13 * 32_000)
+    }
+
+    func testPreviewUpdatesFastEnoughForSpokenSend() async {
+        for seconds in [1.0, 19, 60] {
+            let session = GrokCursorPreviewSession(
+                resolver: self.cursorResolver(),
+                transcribe: CallLog(replies: ["a", "b", "c", "d", "e"]).transcribe
+            )
+            session.append(pcm16: self.speech(seconds: seconds))
+            let wait = await session.update(credential: self.cursorCredential)
+            XCTAssertLessThanOrEqual(wait ?? .infinity, 1.5)
+        }
+    }
+
+    /// Stopping while a request is out must not publish its text afterwards.
+    func testPreviewIgnoresAReplyThatArrivesAfterStop() async throws {
+        let holder = SessionHolder()
+        let session = GrokCursorPreviewSession(resolver: self.cursorResolver()) { _, _ in
+            holder.session?.cancel()
+            return "late"
+        }
+        holder.session = session
+        session.append(pcm16: self.speech(seconds: 1))
+        _ = await session.update(credential: self.cursorCredential)
+        XCTAssertEqual(session.livePreview.text, "")
+        let final = try await session.finish()
+        XCTAssertEqual(final, "")
+    }
+
+    /// Refreshing an expired xAI sign-in can end in a Cursor one, which the socket refuses.
+    func testDictationReplacesTheSocketOnceWhenTheSignInTurnsIntoCursor() async throws {
+        let resolver = self.cursorResolver()
+        let calls = CallLog(replies: ["live"])
+        let made = TestCounter()
+        let controller = GrokSTTDictationController(
+            makeSession: { configuration in
+                made.increment()
+                guard made.count > 1 else {
+                    return GrokSTTWebSocketSession(
+                        configuration: configuration, resolver: resolver, transport: FakeGrokSTTWebSocketTransport()
+                    )
+                }
+                return GrokCursorPreviewSession(resolver: resolver, transcribe: calls.transcribe) { _ in
+                    try await Task.sleep(nanoseconds: 5_000_000)
+                }
+            },
+            transcribeREST: { _, _ in "final" }
+        )
+        let configuration = GrokSTTDictationController.Configuration(languageCode: "en", keyterms: [])
+        var preview = GrokSTTDictationController.Preview()
+        for _ in 0..<400 where preview.text.isEmpty {
+            preview = await controller.preview([Float](repeating: 0.3, count: 16_000), generation: 1, configuration: configuration)
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(preview.text, "live")
+        XCTAssertEqual(made.count, 2)
+        await controller.cancel(generation: 1)
     }
 
     func testPreviewSkipsSilenceAndStopsOnlyWhenItCannotRecover() async {
@@ -271,10 +385,11 @@ final class GrokCursorTranscriptionTests: XCTestCase {
 
     private func cursorEntry(
         scope: String = "cursor::session",
+        issuer: String = "https://cursor.com",
         origin: String? = "https://api2.cursor.sh",
         expiresIn: TimeInterval = 3600
     ) -> (scope: String, value: [String: Any]) {
-        var value = self.entry(key: "cursor-token", issuer: "https://cursor.com", expiresIn: expiresIn)
+        var value = self.entry(key: "cursor-token", issuer: issuer, expiresIn: expiresIn)
         value["api_origin"] = origin
         value["email"] = NSNull()
         return (scope, value)
@@ -302,8 +417,12 @@ private final class CursorHTTP: GrokSTTHTTPPerforming, @unchecked Sendable {
     private var replies: [String]
     private var sent: [URLRequest] = []
 
-    init(replies: [String]) {
+    /// What xAI answers; `replies` are Cursor's.
+    private let xaiFailure: (status: Int, body: String)?
+
+    init(replies: [String], xaiFailure: (status: Int, body: String)? = nil) {
         self.replies = replies
+        self.xaiFailure = xaiFailure
     }
 
     var requests: [URLRequest] {
@@ -311,6 +430,12 @@ private final class CursorHTTP: GrokSTTHTTPPerforming, @unchecked Sendable {
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        if let xaiFailure, let url = request.url, url.host() == "api.x.ai",
+           let response = HTTPURLResponse(url: url, statusCode: xaiFailure.status, httpVersion: nil, headerFields: nil)
+        {
+            self.lock.withLock { self.sent.append(request) }
+            return (Data(xaiFailure.body.utf8), response)
+        }
         let text: String? = self.lock.withLock {
             self.sent.append(request)
             return self.replies.isEmpty ? nil : self.replies.removeFirst()
@@ -347,4 +472,8 @@ private final class CallLog: @unchecked Sendable {
             }
         }
     }
+}
+
+private final class SessionHolder: @unchecked Sendable {
+    var session: GrokCursorPreviewSession?
 }
