@@ -318,6 +318,25 @@ final class GrokSTTCredentialResolverTests: XCTestCase {
         XCTAssertEqual(withoutCLI.bearer, "first")
     }
 
+    /// Normal selection passes over a live xAI entry behind an expired one, so recovery must not find it either.
+    func testRefusedCursorSignInDoesNotRecoverToXAI() async throws {
+        let files = MemoryGrokSTTFileSystem()
+        files.files[self.authPath] = Data(#"{"cursor::session":{"key":"cursor-token","oidc_issuer":"https://cursor.com"},"#.utf8)
+            + self.expiredConsistentAndLiveMismatchedJSON().drop { $0 != UInt8(ascii: "\"") }
+        let resolver = self.makeResolver(
+            mode: .grokCLISession, apiKeys: InMemoryGrokSTTAPIKeyStore(), files: files, refresh: CountingGrokCLIRefresh()
+        )
+        let credential = try await resolver.resolveCredential()
+        XCTAssertEqual(credential.bearer, "cursor-token")
+        do {
+            let next = try await resolver.resolveCredentialAfterUnauthorized(rejectedBearerFingerprint: credential.bearerFingerprint)
+            XCTFail("recovered to \(next.service)")
+        } catch {
+            XCTAssertEqual(error as? GrokSTTError, .unauthorized)
+        }
+        XCTAssertTrue(resolver.usesCursorSession)
+    }
+
     /// The file notice and the preview go by `usesCursorSession`, so a request must not go to xAI while it is true.
     func testRefusedXAISignInDoesNotReplaceAnExpiredCursorOne() async throws {
         let files = MemoryGrokSTTFileSystem()

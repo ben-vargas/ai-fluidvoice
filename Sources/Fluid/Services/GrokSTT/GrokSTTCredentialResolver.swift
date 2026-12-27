@@ -100,6 +100,10 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         guard let picked = store.pick(from: usable, previousKeys: [:], exclude: rejectedBearerFingerprint) else {
             throw GrokSTTError.unauthorized
         }
+        // Settings name Cursor while it is the preferred sign-in, so its refusal must not send audio to xAI.
+        guard picked.service.isCursor || self.pick(from: entries)?.service.isCursor != true else {
+            throw GrokSTTError.unauthorized
+        }
         return store.credential(from: picked)
     }
 

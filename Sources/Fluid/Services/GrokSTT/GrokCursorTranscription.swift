@@ -271,6 +271,7 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
         do {
             var settled = settledText
             var settledEnd = settledBytes
+            var wordsEnd = settledBytes
             var rest = audio
             let limit = Self.settleSeconds * Self.bytesPerSecond
             while rest.count > limit {
@@ -284,6 +285,7 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
                 }
                 settled = Self.joined(settled, words)
                 settledEnd += cut
+                if !words.isEmpty { wordsEnd = settledEnd }
                 rest = Data(rest.dropFirst(cut))
                 try Task.checkCancellation()
             }
@@ -292,10 +294,10 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
                 // Sound without words: don't claim the preview covers it. What was just settled may still be new.
                 if settledEnd > settledBytes {
                     let covered = Int((previous.heardThrough * Double(Self.bytesPerSecond)).rounded())
-                    let isNew = !settled.isEmpty && (previous.text.isEmpty || settledEnd > covered)
+                    let isNew = !settled.isEmpty && (previous.text.isEmpty || wordsEnd > covered)
                     self.publish(
                         text: isNew ? settled : previous.text,
-                        heard: isNew ? settledEnd : covered,
+                        heard: isNew ? wordsEnd : covered,
                         settled: settled,
                         settledBytes: settledEnd
                     )

@@ -359,6 +359,15 @@ final class GrokCursorTranscriptionTests: XCTestCase {
         _ = await session.update(credential: self.cursorCredential)
         XCTAssertEqual(session.livePreview.text, "hello send")
         XCTAssertEqual(session.livePreview.heardThrough, 19.1, accuracy: 0.1)
+
+        // Coverage ends with the last clip that had words, not the last one settled.
+        let backlog = GrokCursorPreviewSession(
+            resolver: self.cursorResolver(), transcribe: CallLog(replies: ["hello send", "", ""]).transcribe
+        )
+        backlog.append(pcm16: self.speech(seconds: 19) + Data(count: 6400) + self.speech(seconds: 21))
+        _ = await backlog.update(credential: self.cursorCredential)
+        XCTAssertEqual(backlog.livePreview.text, "hello send")
+        XCTAssertEqual(backlog.livePreview.heardThrough, 19.1, accuracy: 0.1)
     }
 
     /// Room noise covered so far must not hide the first words when they are settled.
