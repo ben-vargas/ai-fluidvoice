@@ -298,7 +298,7 @@ struct CustomDictionaryView: View {
         }
         .onChange(of: self.settings.selectedSpeechModel) { _, model in
             // This page stays alive while another is shown, so the engine can change under the wizard.
-            if self.wizardStep.available(with: model) != self.wizardStep, !self.isTrainingBusy { self.wizardStep = .spelling }
+            if !self.isTrainingBusy { self.wizardStep = self.wizardStep.orSpelling(with: model) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .parakeetVocabularyDidChange)) { _ in
             self.reloadTracker.needsReload = true
@@ -419,7 +419,7 @@ struct CustomDictionaryView: View {
         ThemedCard(style: .standard, hoverEffect: false) {
             if self.wizardStep == .manual {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                    Button { self.wizardStep = self.manualReturnStep } label: {
+                    Button { self.wizardStep = self.manualReturnStep.orSpelling(with: self.settings.selectedSpeechModel) } label: {
                         Label("Back", systemImage: "chevron.left")
                     }.fluidAction()
                     Text("Add a correction")
@@ -497,7 +497,7 @@ struct CustomDictionaryView: View {
     }
 
     private func openManualEntry() {
-        self.manualReturnStep = self.wizardStep.available(with: self.settings.selectedSpeechModel) == self.wizardStep ? self.wizardStep : .spelling
+        self.manualReturnStep = self.wizardStep
         if self.manualSourceWord != self.normalizedTrainingReplacement || self.manualDraft.replacement.isEmpty {
             self.manualSourceWord = self.normalizedTrainingReplacement
             self.manualDraft = .init(triggers: self.trainingVariants.joined(separator: ", "), replacement: self.normalizedTrainingReplacement)

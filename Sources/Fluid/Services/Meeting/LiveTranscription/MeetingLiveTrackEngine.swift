@@ -379,12 +379,18 @@ actor MeetingLiveTrackEngine {
         }
     }
 
-    /// A paused Grok meeting feeds no audio. Text that arrived since belongs to the time before the
-    /// pause, so take it before the first resumed sample moves the clock.
+    /// A paused Grok meeting feeds no audio. Text that arrived since, and any phrase left open, belong
+    /// to the time before the pause, so finish them before the first resumed sample moves the clock.
     private func finishGrokPhraseBeforeGap(nextPTS: CMTime) async {
         guard let grok = self.manager as? GrokMeetingLiveRecognizer,
               let last = self.lastConsumedPTS, (nextPTS - last).seconds > 1
         else { return }
+        await self.drainWaitingText(from: grok)
+        await grok.closeOpenUtterance()
+        await self.drainWaitingText(from: grok)
+    }
+
+    private func drainWaitingText(from grok: GrokMeetingLiveRecognizer) async {
         while !self.isStopped, await grok.hasTextWaiting {
             try? await grok.processBufferedAudio()
             await self.applyRecognizerCallbacks()

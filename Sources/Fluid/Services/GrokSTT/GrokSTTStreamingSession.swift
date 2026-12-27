@@ -14,6 +14,12 @@ nonisolated struct StreamingSTTSessionConfiguration: Equatable {
     )
 }
 
+nonisolated struct GrokSTTLivePreview: Equatable {
+    var text: String
+    /// Seconds from the start of the sent audio.
+    var heardThrough: Double
+}
+
 /// One dictation = one session. Not reused across recordings.
 /// Isolated to the session’s URLSession delegate queue, not MainActor.
 nonisolated protocol StreamingTranscriptionSession: AnyObject, Sendable {
@@ -21,9 +27,9 @@ nonisolated protocol StreamingTranscriptionSession: AnyObject, Sendable {
     /// Thread-safe snapshot (session queue lock).
     var transcript: String { get }
 
-    /// Seconds of sent audio, from the start, that the server has accounted for in `transcript`.
-    /// The text trails the audio, so this is how a caller knows which speech it can't show yet.
-    var heardThrough: Double { get }
+    /// The live text together with how much audio it accounts for. The text trails the audio, so this
+    /// is how a caller knows which speech it can't show yet. One snapshot: a revision changes both.
+    var livePreview: GrokSTTLivePreview { get }
 
     /// Sticky transport error for the pump (`Task<Void, Never>` cannot throw).
     var transportError: GrokSTTError? { get }

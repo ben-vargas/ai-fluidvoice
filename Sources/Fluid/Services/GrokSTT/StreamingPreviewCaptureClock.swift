@@ -30,15 +30,13 @@ nonisolated struct StreamingPreviewCaptureClock {
 
     /// Counts forward from the last mark at or before the sample, so audio that stopped arriving for
     /// a while (a muted microphone) can only make the answer too early, never too late.
-    mutating func captureTime(ofSample sample: Int) -> TimeInterval {
+    func captureTime(ofSample sample: Int) -> TimeInterval {
         guard let first = self.marks.first else { return 0 }
         guard let index = self.marks.lastIndex(where: { $0.samples <= sample }) else {
             return first.uptime - Double(first.samples - sample) / Self.sampleRate
         }
-        // Coverage only grows, so earlier marks are no longer needed.
-        self.marks.removeFirst(index)
-        let mark = self.marks[0]
+        let mark = self.marks[index]
         let estimate = mark.uptime + Double(sample - mark.samples) / Self.sampleRate
-        return min(estimate, self.marks.count > 1 ? self.marks[1].uptime : mark.uptime)
+        return min(estimate, index + 1 < self.marks.count ? self.marks[index + 1].uptime : mark.uptime)
     }
 }

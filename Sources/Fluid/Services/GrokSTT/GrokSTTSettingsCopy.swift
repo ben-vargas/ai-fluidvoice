@@ -42,4 +42,9 @@ extension DictionaryWordWizardStep {
     func available(with model: SettingsStore.SpeechModel) -> DictionaryWordWizardStep {
         self == .recording && model.isCloudEngine ? .manual : self
     }
+
+    /// Where to be when this step may have stopped being available: here, or back at the word.
+    func orSpelling(with model: SettingsStore.SpeechModel) -> DictionaryWordWizardStep {
+        self.available(with: model) == self ? self : .spelling
+    }
 }

@@ -242,6 +242,14 @@ final class StreamingPreviewCaptureClockTests: XCTestCase {
         XCTAssertFalse(gate.recognitionCaughtUp, "Polled at 103, but the text stops at 101.5")
         gate.notePreview(capturedAt: clock.captureTime(ofSample: 36_000))
         XCTAssertTrue(gate.recognitionCaughtUp)
+
+        // "Send it tomorrow" revised to "send it": the shorter text no longer covers the last voice.
+        gate.notePreview(capturedAt: clock.captureTime(ofSample: 24_000))
+        XCTAssertFalse(gate.recognitionCaughtUp)
+        // Nothing published before this recording counts.
+        gate.restart(at: 200)
+        gate.notePreview(capturedAt: 103)
+        XCTAssertEqual(gate.lastPreviewCapturedAt, 200)
     }
 }
 
@@ -310,6 +318,10 @@ private final class FakeDictationSession: StreamingTranscriptionSession, @unchec
     var heardThrough: Double {
         get { self.lock.withLock { self._heardThrough } }
         set { self.lock.withLock { self._heardThrough = newValue } }
+    }
+
+    var livePreview: GrokSTTLivePreview {
+        self.lock.withLock { GrokSTTLivePreview(text: self._transcript, heardThrough: self._heardThrough) }
     }
 
     var appendedByteCounts: [Int] { self.lock.withLock { self._appended } }

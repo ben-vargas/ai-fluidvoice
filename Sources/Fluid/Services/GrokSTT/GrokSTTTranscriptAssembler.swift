@@ -10,12 +10,18 @@ nonisolated struct GrokSTTTranscriptAssembler {
     private var completedUtterances: [String] = []
     private var segmentOrder: [Double] = []
     private var segments: [Double: String] = [:]
+    private var completedThrough: Double = 0
+    private var segmentsThrough: [Double: Double] = [:]
 
-    mutating func record(start: Double, text: String, isUtteranceFinal: Bool = false) {
+    /// `heardThrough` is how far into the audio this event vouches for its text, if known. It is kept
+    /// with the text it came with, so a shorter revision takes back what the longer text claimed.
+    mutating func record(start: Double, text: String, isUtteranceFinal: Bool = false, heardThrough: Double? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
         if isUtteranceFinal {
+            self.completedThrough = max(self.completedThrough, heardThrough ?? 0)
+            self.segmentsThrough = [:]
             // A repeated utterance final arrives with no new pieces in between.
             if self.segmentOrder.isEmpty, self.completedUtterances.last == trimmed { return }
             self.completedUtterances.append(trimmed)
@@ -28,6 +34,7 @@ nonisolated struct GrokSTTTranscriptAssembler {
             self.segmentOrder.append(start)
         }
         self.segments[start] = trimmed
+        self.segmentsThrough[start] = heardThrough
     }
 
     mutating func replaceWithServerText(_ text: String) {
@@ -36,6 +43,11 @@ nonisolated struct GrokSTTTranscriptAssembler {
         self.completedUtterances = [trimmed]
         self.segmentOrder = []
         self.segments = [:]
+    }
+
+    /// Seconds of audio, from the start, that `transcript` accounts for.
+    var heardThrough: Double {
+        max(self.completedThrough, self.segmentsThrough.values.max() ?? 0)
     }
 
     var transcript: String {

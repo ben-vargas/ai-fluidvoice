@@ -246,6 +246,15 @@ actor GrokMeetingLiveRecognizer: MeetingLiveRecognizer {
         !self.awaitingResetAfterEOU && !self.events.isEmpty
     }
 
+    /// Ends a phrase still open when audio stops for a while, with the text that arrived. Its socket
+    /// goes too, so a late final can't repeat the phrase after the gap.
+    func closeOpenUtterance() {
+        guard !self.awaitingResetAfterEOU, self.engineHasOpenUtterance || !self.assembler.transcript.isEmpty else { return }
+        self.enqueue(.utteranceEnd(nil))
+        self.dropSocket()
+        self.unsent.removeAll()
+    }
+
     /// Hands queued socket events to the engine: the latest partial, or one finished utterance.
     func processBufferedAudio() async throws {
         guard !self.awaitingResetAfterEOU else { return }

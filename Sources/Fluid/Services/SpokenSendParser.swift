@@ -56,6 +56,7 @@ final class SpokenSendQuietGate {
     /// When the audio behind the newest live preview was taken. Previews are published after
     /// decoding, so their arrival says nothing about which speech they contain.
     private(set) var lastPreviewCapturedAt: TimeInterval = 0
+    private var restartedAt: TimeInterval = 0
     /// How many words the running countdown was armed with.
     private(set) var armedWords = 0
     /// A phrase whose countdown gave up waiting for recognition, by its word count: identical
@@ -82,6 +83,7 @@ final class SpokenSendQuietGate {
         self.lastSample = nil
         self.lastVoiceAt = time
         self.lastPreviewCapturedAt = time
+        self.restartedAt = time
         self.armedWords = 0
         self.setAsideWords = nil
     }
@@ -109,8 +111,9 @@ final class SpokenSendQuietGate {
         self.setAsideWords = armedWords
     }
 
+    /// Usually later than the last one, but a cloud engine can revise its text to cover less.
     func notePreview(capturedAt time: TimeInterval) {
-        self.lastPreviewCapturedAt = max(self.lastPreviewCapturedAt, time)
+        self.lastPreviewCapturedAt = max(self.restartedAt, time)
     }
 
     func observe(_ level: Double, at time: TimeInterval) {

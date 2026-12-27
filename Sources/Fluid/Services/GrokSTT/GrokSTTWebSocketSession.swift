@@ -33,7 +33,6 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
     private let lock = NSLock()
 
     private var assembler = GrokSTTTranscriptAssembler()
-    private var heardThroughSeconds: Double = 0
     private var state: State = .idle
     private var stickyError: GrokSTTError?
     private var handoffSamples: [Float] = []
@@ -74,8 +73,8 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
         self.lock.withLock { self.assembler.transcript }
     }
 
-    var heardThrough: Double {
-        self.lock.withLock { self.heardThroughSeconds }
+    var livePreview: GrokSTTLivePreview {
+        self.lock.withLock { GrokSTTLivePreview(text: self.assembler.transcript, heardThrough: self.assembler.heardThrough) }
     }
 
     var transportError: GrokSTTError? {
@@ -497,11 +496,12 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
             firstByte = GrokSTTLog.milliseconds(since: self.connectStartedAt)
         }
         firstByteMs = firstByte
-        self.assembler.record(start: start, text: text, isUtteranceFinal: isUtteranceFinal)
-        // An empty event leaves the older text standing, so it can't vouch for newer audio.
-        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let heard = timing?.heardThrough(isUtteranceFinal: isUtteranceFinal) {
-            self.heardThroughSeconds = max(self.heardThroughSeconds, heard)
-        }
+        self.assembler.record(
+            start: start,
+            text: text,
+            isUtteranceFinal: isUtteranceFinal,
+            heardThrough: timing?.heardThrough(isUtteranceFinal: isUtteranceFinal)
+        )
         snapshot = self.assembler.transcript
         self.lock.unlock()
         if let firstByteMs {
