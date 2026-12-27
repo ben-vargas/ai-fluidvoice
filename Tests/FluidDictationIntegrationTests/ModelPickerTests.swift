@@ -200,9 +200,13 @@ final class ModelPickerTests: XCTestCase {
         draft.apply(to: settings)
         XCTAssertEqual(settings.grokSTTAuthMode, .apiKey)
         XCTAssertEqual(settings.grokCLIBinaryPath, "/original/grok")
+        XCTAssertFalse(draft.changes(settings), "An unused CLI path is nothing to apply")
         draft.mode = .grokCLISession
+        XCTAssertTrue(draft.changes(settings))
         XCTAssertFalse(draft.isReady(hasKey: true, cliStatus: .empty))
         draft.apply(to: settings)
+        draft.cliPath += " "
+        XCTAssertFalse(draft.changes(settings))
         XCTAssertEqual(settings.grokSTTAuthMode, .grokCLISession)
         XCTAssertEqual(settings.grokCLIBinaryPath, "/new/grok")
     }

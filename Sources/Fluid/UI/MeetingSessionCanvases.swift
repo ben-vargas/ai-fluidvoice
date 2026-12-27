@@ -1500,7 +1500,7 @@ private struct MeetingRetranscriptionLanguageSheet: View {
                 .foregroundStyle(self.theme.look.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if !self.languages.contains(where: { $0.id == self.selection }) {
-                Text("Select Grok Speech in Models to use this language, or choose another language here.")
+                Text("Select Grok Speech in Speech & AI to use this language, or choose another language here.")
                     .fluidText(.label)
             } else if GrokMeetingCaptions.areSelected(languageCode: self.selection) {
                 Text("Grok will send the saved audio to xAI for transcription.")

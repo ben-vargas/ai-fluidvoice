@@ -14,6 +14,13 @@ struct GrokCredentialDraft: Equatable {
         self.mode == .apiKey ? hasKey() : cliStatus.canAttemptSignIn
     }
 
+    /// Whether applying this would change anything. The CLI path only counts in CLI mode.
+    func changes(_ settings: SettingsStore) -> Bool {
+        guard self.mode == settings.grokSTTAuthMode else { return true }
+        return self.mode == .grokCLISession
+            && self.cliPath.trimmingCharacters(in: .whitespacesAndNewlines) != (settings.grokCLIBinaryPath ?? "")
+    }
+
     func apply(to settings: SettingsStore) {
         settings.grokSTTAuthMode = self.mode
         if self.mode == .grokCLISession { settings.grokCLIBinaryPath = self.cliPath }

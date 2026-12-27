@@ -56,7 +56,7 @@ final class GrokSTTDictationControllerTests: XCTestCase {
         XCTAssertEqual(behind, GrokSTTDictationController.Preview(text: "send", coveredSamples: 8_000))
 
         // The server can't have heard audio that hasn't been sent.
-        session.heardThrough = 9
+        session.heardThrough = 1e300
         let capped = await controller.preview(self.samples(16_500), generation: 1, configuration: self.configuration)
         XCTAssertEqual(capped.coveredSamples, 16_000)
     }
@@ -213,6 +213,7 @@ final class StreamingPreviewCaptureClockTests: XCTestCase {
     func testAGapInCaptureNeverDatesASampleTooLate() {
         var clock = StreamingPreviewCaptureClock()
         clock.note(samples: 16_000, at: 101)
+        clock.note(samples: 16_000, at: 105)
         // Muted for ten seconds in between.
         clock.note(samples: 32_000, at: 112)
         XCTAssertEqual(clock.captureTime(ofSample: 24_000), 101.5, accuracy: 0.001)

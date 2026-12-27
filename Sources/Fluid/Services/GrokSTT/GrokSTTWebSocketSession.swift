@@ -967,8 +967,9 @@ private nonisolated struct GrokSTTServerEvent: Decodable {
 
 /// Where a `transcript.partial` sits in the audio. Decoded apart from the event, so a timing field
 /// xAI changes or drops can cost only the timing, never the text.
-private nonisolated struct GrokSTTEventTiming: Decodable {
+nonisolated struct GrokSTTEventTiming: Decodable {
     private struct Word: Decodable {
+        let start: Double?
         let end: Double?
     }
 
@@ -978,15 +979,34 @@ private nonisolated struct GrokSTTEventTiming: Decodable {
         case words
     }
 
+    private static let slack = 0.05
+
     private let start: Double
     private let duration: Double?
+    private let firstWordStart: Double?
     private let lastWordEnd: Double?
 
     init(from decoder: any Decoder) throws {
+        func usable(_ value: Double?) -> Double? {
+            value.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        }
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        self.start = try values.decodeIfPresent(Double.self, forKey: .start) ?? 0
-        self.duration = try values.decodeIfPresent(Double.self, forKey: .duration)
-        self.lastWordEnd = try values.decodeIfPresent([Word].self, forKey: .words)?.compactMap(\.end).max()
+        self.start = try usable(values.decodeIfPresent(Double.self, forKey: .start)) ?? 0
+        self.duration = try usable(values.decodeIfPresent(Double.self, forKey: .duration))
+        let words = try values.decodeIfPresent([Word].self, forKey: .words) ?? []
+        self.firstWordStart = words.compactMap { usable($0.start) }.min()
+        self.lastWordEnd = words.compactMap { usable($0.end) }.max()
+    }
+
+    /// The end of the last word, in seconds from the start of the stream. xAI doesn't say whether
+    /// word times count from there or from the start of the utterance, so they are shifted only when
+    /// they can't be the former and fit the latter. The result never leaves the event's own span.
+    private var lastWordInStream: Double? {
+        guard let last = self.lastWordEnd else { return nil }
+        guard let duration = self.duration else { return last }
+        let first = self.firstWordStart ?? last
+        let countsFromUtterance = first < self.start - Self.slack && last <= duration + Self.slack
+        return min(countsFromUtterance ? self.start + last : last, self.start + duration)
     }
 
     /// The point in the audio up to which this event's text is known to be complete, or `nil`.
@@ -995,10 +1015,8 @@ private nonisolated struct GrokSTTEventTiming: Decodable {
     /// contains. An utterance-final is complete, and comes only after a stretch of silence, which
     /// `duration` may or may not include.
     func heardThrough(isUtteranceFinal: Bool) -> Double? {
-        // Word times count from the start of the stream, or of the utterance if they are too early for that.
-        let lastWord = self.lastWordEnd.map { $0 < self.start ? self.start + $0 : $0 }
-        guard isUtteranceFinal else { return lastWord }
-        let silence = lastWord.map { $0 + GrokSTTWebSocketSession.endpointingSilence }
+        guard isUtteranceFinal else { return self.lastWordInStream }
+        let silence = self.lastWordInStream.map { $0 + GrokSTTWebSocketSession.endpointingSilence }
         return [self.duration.map { self.start + $0 }, silence].compactMap(\.self).max()
     }
 }

@@ -35,6 +35,8 @@ struct DictionaryWordWizard: View {
     let onNewWord: () -> Void
     let onManual: () -> Void
     let onPracticeMore: () -> Void
+    /// False when the selected engine can't learn from recordings.
+    var canPracticeMore = true
     var onRedo: () -> Void = {}
     var wordFocusRequest = 0
     var automaticCaptureActive = false
@@ -415,7 +417,7 @@ struct DictionaryWordWizard: View {
 
     private var saved: some View {
         VStack(spacing: self.theme.metrics.spacing.lg) {
-            DictionaryWordPlayground(word: self.savedWord, onPracticeMore: self.onPracticeMore, busy: self.$playgroundBusy)
+            DictionaryWordPlayground(word: self.savedWord, onPracticeMore: self.canPracticeMore ? self.onPracticeMore : nil, busy: self.$playgroundBusy)
             Button("Add another word", action: self.onNewWord)
                 .fluidAction()
                 .disabled(self.playgroundBusy)

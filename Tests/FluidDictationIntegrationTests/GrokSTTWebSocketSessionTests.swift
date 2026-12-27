@@ -126,6 +126,26 @@ final class GrokSTTWebSocketSessionTests: XCTestCase {
         XCTAssertEqual(text, "debug builds. Using Grok.")
     }
 
+    func testWordTimesAreReadFromTheStreamOrTheUtterance() throws {
+        func heard(_ json: String, final: Bool = true) throws -> Double? {
+            try JSONDecoder().decode(GrokSTTEventTiming.self, from: Data(json.utf8)).heardThrough(isUtteranceFinal: final)
+        }
+        // A second sentence, longer than the wait before it, with times from its own start.
+        let fromUtterance = #"{"start": 1.5, "duration": 2.5, "words": [{"start": 0, "end": 0.4}, {"start": 2.1, "end": 2.5}]}"#
+        XCTAssertEqual(try XCTUnwrap(heard(fromUtterance)), 4.4, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(heard(fromUtterance, final: false)), 4, accuracy: 0.001)
+        // The same sentence with times from the start of the stream.
+        let fromStream = #"{"start": 1.5, "duration": 2.5, "words": [{"start": 1.5, "end": 1.9}, {"start": 3.6, "end": 4.0}]}"#
+        XCTAssertEqual(try XCTUnwrap(heard(fromStream)), 4.4, accuracy: 0.001)
+        // A short word rounded to just before its own event is not five seconds later.
+        let rounded = #"{"start": 5.01, "duration": 0.05, "words": [{"start": 4.98, "end": 5.0}]}"#
+        XCTAssertEqual(try XCTUnwrap(heard(rounded)), 5.4, accuracy: 0.001)
+        // A word can't end after its event does.
+        XCTAssertEqual(try XCTUnwrap(heard(#"{"start": 0, "duration": 2, "words": [{"start": 1, "end": 90}]}"#)), 2.4, accuracy: 0.001)
+        XCTAssertNil(try heard(#"{"start": 0, "duration": -1}"#))
+        XCTAssertNil(try heard(#"{"start": 0, "duration": 2}"#, final: false))
+    }
+
     func testHeardThroughFollowsTheAudioEachEventAccountsFor() async throws {
         let transport = FakeGrokSTTWebSocketTransport()
         let connection = FakeGrokSTTWebSocketConnection()

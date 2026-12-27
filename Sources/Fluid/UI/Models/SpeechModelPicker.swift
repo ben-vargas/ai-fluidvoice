@@ -285,7 +285,7 @@ struct SpeechModelPicker<Back: View>: View {
     private func footer(_ model: SettingsStore.SpeechModel) -> some View {
         let active = model == self.settings.selectedSpeechModel
         let installed = self.viewModel.isSpeechModelInstalled(model)
-        let changedCredentials = model == .grokSTT && self.grokDraft != GrokCredentialDraft(settings: self.settings)
+        let changedCredentials = model == .grokSTT && self.grokDraft?.changes(self.settings) != false
         let sameLanguage = self.language == VoiceEngineLanguageCatalog.binding(for: model, settings: self.settings)
         if self.viewModel.downloadingModel == model {
             Text(self.downloadStatus)

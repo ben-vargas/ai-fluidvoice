@@ -3388,7 +3388,7 @@ nonisolated enum MeetingProcessingError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupportedLanguage:
-            return "This model can’t transcribe the saved meeting language. For a Grok-only language, select Grok Speech in Models and retry. You can also use Redo transcript to choose a supported language."
+            return "This model can’t transcribe the saved meeting language. For a Grok-only language, select Grok Speech in Speech & AI and retry. You can also use Redo transcript to choose a supported language."
         case .noRecoverableAudio:
             return "No finalized meeting audio is available to transcribe."
         case .dictationActive:

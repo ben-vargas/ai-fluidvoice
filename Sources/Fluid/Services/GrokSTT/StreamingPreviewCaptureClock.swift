@@ -20,7 +20,11 @@ nonisolated struct StreamingPreviewCaptureClock {
 
     /// Records that the recording held this many samples at this time.
     mutating func note(samples: Int, at uptime: TimeInterval) {
-        if let last = self.marks.last, samples < last.samples { self.marks.removeAll() }
+        if let last = self.marks.last {
+            // No new audio since: the sample was captured by the earlier time.
+            if samples == last.samples { return }
+            if samples < last.samples { self.marks.removeAll() }
+        }
         self.marks.append(Mark(samples: samples, uptime: uptime))
     }
 

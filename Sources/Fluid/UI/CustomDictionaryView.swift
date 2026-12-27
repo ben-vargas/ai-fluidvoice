@@ -296,6 +296,10 @@ struct CustomDictionaryView: View {
             self.punctuationAutoConvertEnabled = SettingsStore.shared.autoConvertPunctuationEnabled
             self.formattingActionRules = SettingsStore.shared.spokenFormattingActionRules
         }
+        .onChange(of: self.settings.selectedSpeechModel) { _, model in
+            // This page stays alive while another is shown, so the engine can change under the wizard.
+            if self.wizardStep.available(with: model) != self.wizardStep, !self.isTrainingBusy { self.wizardStep = .spelling }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .parakeetVocabularyDidChange)) { _ in
             self.reloadTracker.needsReload = true
         }
@@ -465,6 +469,7 @@ struct CustomDictionaryView: View {
                         self.trainingReplacement = self.wizardSavedWord
                         self.showLearningStep(.recording)
                     },
+                    canPracticeMore: !self.settings.selectedSpeechModel.isCloudEngine,
                     onRedo: {
                         guard !self.isTrainingRecording, !self.isTrainingProcessing, !self.isTrainingStarting else { return }
                         self.resetTraining(keepingWord: true)
@@ -492,7 +497,7 @@ struct CustomDictionaryView: View {
     }
 
     private func openManualEntry() {
-        self.manualReturnStep = self.wizardStep
+        self.manualReturnStep = self.wizardStep.available(with: self.settings.selectedSpeechModel) == self.wizardStep ? self.wizardStep : .spelling
         if self.manualSourceWord != self.normalizedTrainingReplacement || self.manualDraft.replacement.isEmpty {
             self.manualSourceWord = self.normalizedTrainingReplacement
             self.manualDraft = .init(triggers: self.trainingVariants.joined(separator: ", "), replacement: self.normalizedTrainingReplacement)

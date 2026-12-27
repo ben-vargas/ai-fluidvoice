@@ -54,8 +54,8 @@ actor GrokSTTDictationController {
             self.send(samples, includePartialFrame: false, respectQueueLimit: true)
         }
         // Read before the text: an event landing in between must not claim more than the text shows.
-        let heard = Int(session.heardThrough * Double(GrokSTTAudioConverter.sampleRate))
-        return Preview(text: session.transcript, coveredSamples: min(heard, self.sentSamples))
+        let heard = min(session.heardThrough * Double(GrokSTTAudioConverter.sampleRate), Double(self.sentSamples))
+        return Preview(text: session.transcript, coveredSamples: Int(heard))
     }
 
     /// Sends the rest of the recording, waits for the socket's final text, and falls
