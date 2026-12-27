@@ -7,6 +7,11 @@ extension MeetingBackendID {
     nonisolated static let grokSTT = MeetingBackendID(rawValue: "hosted-grok-stt-legacy-v1")
 }
 
+/// Set for everything the in-pipeline workflow runs, so `GrokSTTRESTClient` keeps its audio from Cursor.
+nonisolated enum GrokMeetingUpload {
+    @TaskLocal static var isActive = false
+}
+
 /// Runs the same in-pipeline workflow as `MeetingLegacyCompatibilityBackend` (local
 /// diarization, echo policy, checkpoints) but declares Grok's languages and hosted
 /// execution. The legacy backend is English-only because its local model is.
@@ -69,6 +74,9 @@ final class GrokMeetingTranscriptionBackend: MeetingTranscriptionBackend {
         manifest: MeetingAnalysisManifest?,
         progress: @escaping @MainActor (MeetingProcessingStage) -> Void
     ) async throws -> MeetingBackendOutcome {
-        try .legacyCompatibility(await self.legacyExecutor(plan.request, progress))
+        // The workflow uploads through the ordinary dictation and file calls, which may use a Cursor session.
+        try await GrokMeetingUpload.$isActive.withValue(true) {
+            try .legacyCompatibility(await self.legacyExecutor(plan.request, progress))
+        }
     }
 }

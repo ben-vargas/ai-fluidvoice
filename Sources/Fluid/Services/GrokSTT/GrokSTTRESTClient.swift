@@ -246,7 +246,7 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
             do {
                 if case let .cursor(origin) = current.service {
                     // Checked on every try: recovering from a 401 can turn up a Cursor session.
-                    guard !needsXAI else { throw GrokSTTError.needsXAISignIn }
+                    guard !needsXAI, !GrokMeetingUpload.isActive else { throw GrokSTTError.needsXAISignIn }
                     return try await self.sendToCursor(
                         file: file,
                         origin: origin,

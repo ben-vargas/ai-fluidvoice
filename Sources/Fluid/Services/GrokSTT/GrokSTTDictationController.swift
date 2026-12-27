@@ -129,7 +129,7 @@ actor GrokSTTDictationController {
                 await self?.markCreated(sessionID: sessionID)
             } catch {
                 GrokSTTLog.info("session_start_failed error=\(String(describing: error))")
-                if error as? GrokSTTError == .needsXAISignIn { await self?.replaceSession(sessionID: sessionID) }
+                if error is GrokSTTSignInChanged || error as? GrokSTTError == .needsXAISignIn { await self?.replaceSession(sessionID: sessionID) }
             }
         }
         return session
@@ -161,8 +161,8 @@ actor GrokSTTDictationController {
         return true
     }
 
-    /// Refreshing an expired xAI sign-in can leave the CLI with a Cursor one. The socket refuses it; asking
-    /// again, once, makes the kind of session that fits.
+    /// Refreshing an expired sign-in can turn an xAI one into a Cursor one, or back. The session made for the
+    /// other service refuses it; asking again, once, makes the kind of session that fits.
     private func replaceSession(sessionID: UUID) {
         guard self.sessionID == sessionID, !self.isFinishing, !self.didReplaceSession else { return }
         self.tearDownSession()

@@ -74,9 +74,7 @@ struct GrokSTTCredentialsPanel: View {
                         .help("Read your sign-in status again after running grok in Terminal.")
                 }
                 self.note(GrokSTTSettingsCopy.cliSessionExperimental)
-                if case .available(_, _, viaCursor: true) = self.cliStatus {
-                    self.note(GrokSTTSettingsCopy.cursorSession)
-                }
+                if self.showsCursorSession { self.note(GrokSTTSettingsCopy.cursorSession) }
                 TextField("grok CLI path (optional, for session refresh)", text: self.$draft.cliPath)
                     .textFieldStyle(.roundedBorder)
                     .font(self.theme.typography.bodySmall)
@@ -84,7 +82,7 @@ struct GrokSTTCredentialsPanel: View {
             }
 
             self.note(GrokSTTSettingsCopy.clientKeyDeviation)
-            self.note(GrokSTTSettingsCopy.meetingLanguageFallback)
+            if !self.showsCursorSession { self.note(GrokSTTSettingsCopy.meetingLanguageFallback) }
         }
         .padding(.top, 4)
         .onAppear {
@@ -95,6 +93,11 @@ struct GrokSTTCredentialsPanel: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             self.refreshCLIStatus()
         }
+    }
+
+    private var showsCursorSession: Bool {
+        if self.draft.mode == .grokCLISession, case .available(_, _, viaCursor: true) = self.cliStatus { return true }
+        return false
     }
 
     private var cliStatusIsReady: Bool {
@@ -112,9 +115,10 @@ struct GrokSTTCredentialsPanel: View {
             return "Your Grok CLI session file has no usable sign-in."
         case let .available(email, expired, viaCursor):
             let account = email.map { " for \($0)" } ?? ""
+            let origin = viaCursor ? ", signed in through Cursor" : ""
             return expired
-                ? "Session found\(account), but it has expired. FluidVoice will try to refresh it with the grok CLI."
-                : "Session found\(account)" + (viaCursor ? ", signed in through Cursor." : ".")
+                ? "Session found\(account)\(origin), but it has expired. FluidVoice will try to refresh it with the grok CLI."
+                : "Session found\(account)\(origin)."
         }
     }
 

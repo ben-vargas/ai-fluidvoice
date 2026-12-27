@@ -25,8 +25,13 @@ nonisolated enum GrokCursorTranscription {
     /// `nil` when the entry is not one this app can use, so its token is never sent anywhere.
     static func service(scopeKey: String, issuer: String?, apiOrigin: String?) -> GrokSTTService? {
         let issuedByCursor = self.isHost(issuer.flatMap(URL.init(string:)), within: "cursor.com")
-        let servedByCursor = self.isHost(apiOrigin.flatMap(URL.init(string:)), within: "cursor.sh")
-        guard scopeKey.hasPrefix("cursor::") || issuedByCursor || servedByCursor else { return .xai }
+        // An xAI scope is its issuer, "::" and a client ID.
+        let scopeIssuer = scopeKey.components(separatedBy: "::").first
+        let mentionsCursor = [scopeIssuer, issuer, apiOrigin].contains { value in
+            let url = value.flatMap(URL.init(string:))
+            return self.isHost(url, within: "cursor.com") || self.isHost(url, within: "cursor.sh")
+        }
+        guard scopeKey.hasPrefix("cursor::") || mentionsCursor else { return .xai }
         // Anything that only partly looks like a Cursor session could belong to either service.
         guard scopeKey == self.sessionScope, issuedByCursor || (issuer ?? "").isEmpty else { return nil }
         guard let apiOrigin, !apiOrigin.isEmpty else { return .cursor(origin: self.defaultOrigin) }
@@ -61,7 +66,7 @@ nonisolated enum GrokCursorTranscription {
         var bytes = data[...]
         var text = ""
         while !bytes.isEmpty {
-            guard let tag = self.readVarint(&bytes) else { return nil }
+            guard let tag = self.readVarint(&bytes), tag >> 3 != 0 else { return nil }
             switch tag & 7 {
             case 0:
                 guard self.readVarint(&bytes) != nil else { return nil }
@@ -73,6 +78,10 @@ nonisolated enum GrokCursorTranscription {
                     guard let decoded = String(data: value, encoding: .utf8) else { return nil }
                     text = decoded
                 }
+            case 1, 5:
+                let width = tag & 7 == 1 ? 8 : 4
+                guard bytes.count >= width else { return nil }
+                bytes = bytes.dropFirst(width)
             default:
                 return nil
             }
@@ -101,9 +110,9 @@ nonisolated enum GrokCursorTranscription {
         pcm.withUnsafeBytes { raw in
             let samples = raw.bindMemory(to: Int16.self)
             let window = GrokSTTAudioConverter.samplesPerFrame
-            let end = min(upper / 2, samples.count) - window
-            var best = (level: Int.max, cut: min(upper / 2, samples.count))
-            for start in stride(from: max(0, lower / 2), through: max(lower / 2, end), by: window / 4) where start + window <= samples.count {
+            let limit = min(upper / 2, samples.count)
+            var best = (level: Int.max, cut: limit)
+            for start in stride(from: max(0, lower / 2), through: limit - window, by: window / 4) {
                 let level = samples[start..<(start + window)].reduce(0) { $0 + Int($1.magnitude) }
                 if level < best.level { best = (level, start + window / 2) }
             }
@@ -143,6 +152,9 @@ nonisolated enum GrokCursorTranscription {
         return nil
     }
 }
+
+/// The sign-in now belongs to xAI, so the socket is the right session.
+nonisolated struct GrokSTTSignInChanged: Error {}
 
 /// Live preview for a Cursor sign-in. Cursor can't stream, so the recording so far is transcribed again
 /// every second or so, as the CLI does. After 20 seconds the settled part is kept and only newer audio is sent.
@@ -207,6 +219,7 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
 
     @concurrent func start() async throws {
         let credential = try await self.resolver.resolveCredential()
+        guard credential.service.isCursor else { throw GrokSTTSignInChanged() }
         let sleep = self.sleep
         self.lock.withLock {
             guard !self.isClosed, self.loop == nil else { return }
@@ -245,12 +258,12 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
     /// Transcribes the audio that arrived since the last update. Returns the wait before the next one,
     /// or `nil` when the preview is over.
     func update(credential: GrokSTTCredential) async -> Double? {
-        let (audio, settledText, settledBytes, heard) = self.lock.withLock {
-            (Data(self.pcm.dropFirst(self.settledBytes)), self.settledText, self.settledBytes, self.preview.heardThrough)
+        let (audio, settledText, settledBytes, previous) = self.lock.withLock {
+            (Data(self.pcm.dropFirst(self.settledBytes)), self.settledText, self.settledBytes, self.preview)
         }
         let total = settledBytes + audio.count
         let seconds = Double(audio.count) / Double(Self.bytesPerSecond)
-        guard seconds >= Self.firstClipSeconds, Double(total) / Double(Self.bytesPerSecond) > heard,
+        guard seconds >= Self.firstClipSeconds, Double(total) / Double(Self.bytesPerSecond) > previous.heardThrough,
               !GrokCursorTranscription.isSilent(audio)
         else { return Self.shortestInterval }
         do {
@@ -263,11 +276,18 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
                 settled = try await Self.joined(settled, self.text(of: Data(rest.prefix(cut)), credential: credential))
                 settledEnd += cut
                 rest = Data(rest.dropFirst(cut))
+                try Task.checkCancellation()
             }
-            let text = try await Self.joined(settled, self.text(of: rest, credential: credential))
-            self.publish(text: text, heard: total, settled: settled, settledBytes: settledEnd)
+            let tail = try await self.text(of: rest, credential: credential)
+            if tail.isEmpty, !previous.text.isEmpty, !GrokCursorTranscription.isSilent(rest) {
+                // Sound without words: keep what was heard, and don't claim the preview covers the new audio.
+                self.lock.withLock { (self.settledText, self.settledBytes) = (settled, settledEnd) }
+                return Self.shortestInterval
+            }
+            self.publish(text: Self.joined(settled, tail), heard: total, settled: settled, settledBytes: settledEnd)
             return min(Self.longestInterval, max(Self.shortestInterval, seconds / 8))
         } catch {
+            if Task.isCancelled || self.lock.withLock({ self.isClosed }) { return nil }
             let failure = GrokSTTTransportErrorMapper.map(error)
             GrokSTTLog.info("cursor_preview failed error=\(String(describing: failure))")
             switch failure {
@@ -323,10 +343,13 @@ nonisolated enum GrokSTTSavedSignIn {
         self.state.withLock { self.fixed = usesCursor }
     }
 
-    /// Views ask while drawing, so the file is read at most once a second.
+    /// Views ask while drawing, so the file is read at most once a second. The mode is always read, because
+    /// changing it redraws them at once.
     static var usesCursor: Bool {
         self.state.withLock {
             if let fixed = self.fixed { return fixed }
+            let mode = UserDefaults.standard.string(forKey: SettingsStore.grokSTTAuthModeDefaultsKey)
+            guard SettingsStore.grokSTTAuthMode(fromStoredValue: mode) == .grokCLISession else { return false }
             let now = ProcessInfo.processInfo.systemUptime
             if now - self.cached.checkedAt >= 1 {
                 self.cached = State(checkedAt: now, isCursor: GrokSTTCredentialResolver.shared.usesCursorSession)

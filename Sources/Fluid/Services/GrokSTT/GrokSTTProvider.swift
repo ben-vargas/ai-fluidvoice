@@ -18,9 +18,10 @@ final class GrokSTTProvider: LiveSessionTranscriptionProvider {
 
     init(
         resolver: any GrokSTTCredentialResolving = GrokSTTCredentialResolver.shared,
-        transport: any GrokSTTWebSocketTransporting = GrokSTTURLSessionWebSocketTransport()
+        transport: any GrokSTTWebSocketTransporting = GrokSTTURLSessionWebSocketTransport(),
+        http: any GrokSTTHTTPPerforming = GrokSTTURLSessionHTTPClient()
     ) {
-        let restClient = GrokSTTRESTClient(resolver: resolver)
+        let restClient = GrokSTTRESTClient(resolver: resolver, http: http)
         self.resolver = resolver
         self.restClient = restClient
         self.dictation = GrokSTTDictationController(

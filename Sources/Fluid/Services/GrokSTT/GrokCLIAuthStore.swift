@@ -118,9 +118,9 @@ nonisolated struct GrokCLIAuthStore {
     }
 
     /// The entry the next request would use.
-    func preferredEntry() -> GrokCLIAuthLoadedEntry? {
+    func preferredEntry(avoiding rejected: String? = nil) -> GrokCLIAuthLoadedEntry? {
         guard let entries = try? self.loadEntries() else { return nil }
-        return self.pick(from: entries, previousKeys: [:], exclude: nil)
+        return self.pick(from: entries, previousKeys: [:], exclude: rejected)
     }
 
     func sessionStatus() -> GrokCLISessionStatus {
@@ -228,7 +228,8 @@ nonisolated struct GrokCLIAuthStore {
     }
 
     /// An xAI sign-in comes first, because xAI streams and returns word timings. A Cursor one is used when it
-    /// is the only one, or when the xAI one has expired.
+    /// is the only one, or when the xAI one has expired. If both have, the one that lasted longer is the one the
+    /// CLI still renews. An old xAI sign-in must not come back whenever the Cursor one is due for renewal.
     func pick(
         from entries: [GrokCLIAuthLoadedEntry],
         previousKeys: [String: String],
@@ -238,7 +239,8 @@ nonisolated struct GrokCLIAuthStore {
         if let xai, !xai.isExpired { return xai }
         let cursor = self.pickWithinService(from: entries.filter(\.service.isCursor), previousKeys: previousKeys, exclude: exclude)
         if let cursor, !cursor.isExpired { return cursor }
-        return xai ?? cursor
+        guard let xai, let cursor else { return xai ?? cursor }
+        return (cursor.expiresAt ?? .distantPast) > (xai.expiresAt ?? .distantPast) ? cursor : xai
     }
 
     private func pickWithinService(

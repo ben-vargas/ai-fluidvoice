@@ -29,6 +29,20 @@ final class GrokMeetingTranscriptionBackendTests: XCTestCase {
         XCTAssertThrowsError(try legacy.plan(request))
     }
 
+    func testWorkflowRunsMarkedAsAMeetingUpload() async throws {
+        let backend = GrokMeetingTranscriptionBackend(legacyExecutor: { _, _ in
+            XCTAssertTrue(GrokMeetingUpload.isActive)
+            throw MeetingProcessingError.noRecoverableAudio
+        })
+        let plan = try backend.plan(self.makeRequest(languageCode: "en"))
+        do {
+            _ = try await backend.execute(plan: plan, manifest: nil, progress: { _ in })
+            XCTFail("the executor throws")
+        } catch {
+            XCTAssertFalse(GrokMeetingUpload.isActive)
+        }
+    }
+
     func testRejectsLanguagesGrokDoesNotSupport() {
         let backend = GrokMeetingTranscriptionBackend(legacyExecutor: { _, _ in
             throw MeetingProcessingError.noRecoverableAudio

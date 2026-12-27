@@ -49,6 +49,8 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
     private let lock = NSLock()
     private var inFlightRefresh: Task<Void, Error>?
     private var inFlightRefreshID: UUID?
+    /// A sign-in the service refused although it hasn't expired. Avoided while the file has another one.
+    private var rejectedFingerprint: String?
 
     init(dependencies: GrokSTTCredentialResolverDependencies = .production()) {
         self.dependencies = dependencies
@@ -66,7 +68,9 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
 
     var usesCursorSession: Bool {
         guard self.dependencies.authMode() == .grokCLISession else { return false }
-        return self.dependencies.authStore.preferredEntry()?.service.isCursor == true
+        let store = self.dependencies.authStore
+        let rejected = self.lock.withLock { self.rejectedFingerprint }
+        return (store.preferredEntry(avoiding: rejected) ?? store.preferredEntry())?.service.isCursor == true
     }
 
     func resolveCredential() async throws -> GrokSTTCredential {
@@ -75,7 +79,7 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         case .apiKey:
             credential = try await self.resolveAPIKey()
         case .grokCLISession:
-            credential = try await self.resolveCLISession(allowRefresh: true)
+            credential = try await self.resolveCLISession(allowRefresh: true, avoid: self.lock.withLock { self.rejectedFingerprint })
         }
         GrokSTTLog.info("credentialSource=\(credential.source.rawValue) service=\(credential.service.isCursor ? "cursor" : "xai")")
         return credential
@@ -85,10 +89,12 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         guard self.dependencies.authMode() == .grokCLISession else {
             throw GrokSTTError.unauthorized
         }
-        return try await self.resolveCLISession(
+        let alternate = try await self.resolveCLISession(
             allowRefresh: false,
             exclude: rejectedBearerFingerprint
         )
+        self.lock.withLock { self.rejectedFingerprint = rejectedBearerFingerprint }
+        return alternate
     }
 
     private func resolveAPIKey() async throws -> GrokSTTCredential {
@@ -103,7 +109,12 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         )
     }
 
-    private func resolveCLISession(allowRefresh: Bool, exclude: String? = nil) async throws -> GrokSTTCredential {
+    /// `exclude` is never returned; `avoid` is returned only when it is all there is.
+    private func resolveCLISession(
+        allowRefresh: Bool,
+        exclude: String? = nil,
+        avoid: String? = nil
+    ) async throws -> GrokSTTCredential {
         let entries: [GrokCLIAuthLoadedEntry]
         do {
             entries = try self.dependencies.authStore.loadEntries()
@@ -119,7 +130,8 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         // bb scoring would otherwise prefer an expired self-consistent entry (2)
         // over a live mismatched alternate (1) and then throw because refresh is off.
         let candidates = allowRefresh ? entries : entries.filter { !$0.isExpired }
-        let picked = self.dependencies.authStore.pick(from: candidates, previousKeys: [:], exclude: exclude)
+        let picked = self.dependencies.authStore.pick(from: candidates, previousKeys: [:], exclude: exclude ?? avoid)
+            ?? self.dependencies.authStore.pick(from: candidates, previousKeys: [:], exclude: exclude)
         guard let picked else {
             throw exclude == nil ? GrokSTTError.noCredentialConfigured : GrokSTTError.unauthorized
         }
@@ -144,7 +156,7 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         guard let next = self.dependencies.authStore.pick(
             from: refreshed,
             previousKeys: previous,
-            exclude: exclude
+            exclude: exclude ?? avoid
         ), !next.isExpired else {
             throw GrokSTTError.grokSessionExpired
         }

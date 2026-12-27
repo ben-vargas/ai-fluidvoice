@@ -54,8 +54,11 @@ nonisolated enum GrokSTTAudioConverter {
     static func pcm16(fromWAV wav: Data) -> Data? {
         let header = self.wav(fromPCM16: Data()).prefix(self.wavHeaderBytes)
         // The RIFF and data sizes differ; everything describing the format must not.
+        // Samples must also run to the end: other software adds chunks after them.
+        let sampleBytes = wav.dropFirst(40).prefix(4).reversed().reduce(0) { $0 << 8 | Int($1) }
         guard wav.count > self.wavHeaderBytes, wav.prefix(4) == header.prefix(4),
-              wav.dropFirst(8).prefix(32) == header.dropFirst(8).prefix(32)
+              wav.dropFirst(8).prefix(32) == header.dropFirst(8).prefix(32),
+              sampleBytes == wav.count - self.wavHeaderBytes, sampleBytes.isMultiple(of: 2)
         else { return nil }
         return Data(wav.dropFirst(self.wavHeaderBytes))
     }
