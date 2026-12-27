@@ -115,6 +115,9 @@ struct ASRTranscriptionResult {
     let parakeetProcessingDurationMilliseconds: Int?
     let pronunciationEnrollment: PronunciationEnrollmentCapture?
     let dictionaryLearningAlignment: DictionaryLearningAlignment?
+    /// How much of the recording a live preview's text accounts for, in samples from its start.
+    /// `nil` means all the audio passed in, which is true of every engine that decodes on request.
+    var previewCoveredSamples: Int?
 
     init(
         text: String,

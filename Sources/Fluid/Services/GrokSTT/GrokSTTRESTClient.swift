@@ -32,6 +32,11 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
     static let meetingTimeoutCap: TimeInterval = 600
     static let maxFileBytes = 500 * 1024 * 1024
 
+    /// Dictation timeout: one minute, and more for a dictation over ten minutes, which xAI needs longer to answer.
+    static func dictationTimeout(durationSeconds: TimeInterval) -> TimeInterval {
+        min(self.meetingTimeoutCap, max(self.dictationTimeout, durationSeconds / 10))
+    }
+
     /// Meetings timeout: `min(600, 30 + 2 * durationSeconds)`. Unknown/non-positive duration uses the cap.
     static func meetingTimeout(durationSeconds: TimeInterval) -> TimeInterval {
         guard durationSeconds.isFinite, durationSeconds > 0 else {
@@ -103,19 +108,20 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
         languageCode: String?,
         keyterms: [String] = [],
         credential: GrokSTTCredential? = nil,
-        timeout: TimeInterval = GrokSTTRESTClient.dictationTimeout
+        timeout: TimeInterval? = nil
     ) async throws -> String {
         if samples.isEmpty {
             throw GrokSTTError.invalidAudio
         }
         let wav = GrokSTTAudioConverter.wav(fromFloat32: samples)
+        let seconds = Double(samples.count) / Double(GrokSTTAudioConverter.sampleRate)
         return try await self.transcribeWAV(
             wav,
             filename: "dictation.wav",
             languageCode: languageCode,
             keyterms: keyterms,
             credential: credential,
-            timeout: timeout
+            timeout: timeout ?? Self.dictationTimeout(durationSeconds: seconds)
         )
     }
 
@@ -345,14 +351,8 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
         if text.isEmpty {
             throw GrokSTTError.emptyTranscript
         }
-        let words = (decoded.words ?? []).compactMap { word -> ASRWordTiming? in
-            let trimmed = word.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !trimmed.isEmpty, let start = word.start, let end = word.end,
-                  start.isFinite, end.isFinite, start >= 0, end >= start
-            else { return nil }
-            return ASRWordTiming(text: trimmed, start: start, end: end)
-        }
-        return GrokSTTRESTTranscript(text: text, words: words)
+        let words = (decoded.words ?? []).map { ASRWordTiming(text: $0.text ?? "", start: $0.start ?? .nan, end: $0.end ?? .nan) }
+        return GrokSTTRESTTranscript(text: text, words: GrokSTTRESTTranscript.joiningUntimed(words))
     }
 }
 
@@ -361,6 +361,26 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
 nonisolated struct GrokSTTRESTTranscript {
     let text: String
     let words: [ASRWordTiming]
+
+    /// Meetings build their transcript from timed words alone and skip any that take no time, so a
+    /// word without a usable time joins its neighbour instead of vanishing. Empty if none has one.
+    static func joiningUntimed(_ words: [ASRWordTiming]) -> [ASRWordTiming] {
+        var joined: [ASRWordTiming] = []
+        var leading: [String] = []
+        for word in words {
+            let text = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            if word.start.isFinite, word.end.isFinite, word.start >= 0, word.end > word.start {
+                joined.append(ASRWordTiming(text: (leading + [text]).joined(separator: " "), start: word.start, end: word.end))
+                leading = []
+            } else if let previous = joined.popLast() {
+                joined.append(ASRWordTiming(text: previous.text + " " + text, start: previous.start, end: previous.end))
+            } else {
+                leading.append(text)
+            }
+        }
+        return joined
+    }
 }
 
 private nonisolated struct GrokSTTRESTTranscriptResponse: Decodable {

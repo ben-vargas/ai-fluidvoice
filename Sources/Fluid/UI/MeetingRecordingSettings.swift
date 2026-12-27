@@ -84,7 +84,7 @@ struct MeetingRecordingSettings: View {
         let code = self.draft.languageCode
         guard MeetingRetranscriptionLanguage.canonicalCode(code) != nil else {
             if GrokSTTLanguage.codes.contains(code) {
-                return "\(GrokSTTLanguage.displayName(for: code)) requires Grok Speech. Select it in Models or choose another language."
+                return "\(GrokSTTLanguage.displayName(for: code)) requires Grok Speech. Select it in Speech & AI or choose another language."
             }
             return "Choose a supported language for the transcript."
         }
@@ -167,7 +167,7 @@ struct MeetingRecordingSettings: View {
                     Button(action: self.onRefreshSources) {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .fluidGlassAction(circular: true, quiet: true)
+                    .fluidAction(size: .icon, quiet: true)
                     .disabled(self.readiness.isCheckingSources)
                     .accessibilityLabel("Refresh audio sources")
                     .accessibilityValue(self.readiness.isCheckingSources ? "Refreshing" : "")
@@ -367,7 +367,7 @@ struct MeetingRecordingSettings: View {
                     Button("Open Screen Recording Settings") {
                         self.onOpenScreenRecordingSettings()
                     }
-                    .meetingGlassAction()
+                    .fluidAction()
                 }
             }
 
@@ -383,11 +383,11 @@ struct MeetingRecordingSettings: View {
                                 self.draft.browserDetectionEnabled = false
                                 self.dismissalAdvisor.shouldSuggest = false
                             }
-                            .meetingGlassAction()
+                            .fluidAction()
                             Button("Keep it on") {
                                 self.dismissalAdvisor.shouldSuggest = false
                             }
-                            .meetingGlassAction()
+                            .fluidAction()
                         }
                     }
                 }
@@ -416,7 +416,7 @@ struct MeetingRecordingSettings: View {
     private var repairActions: some View {
         if self.readiness.showMicrophoneSettingsAction {
             Button("Microphone Settings", systemImage: "mic.fill", action: self.onOpenMicrophoneSettings)
-                .meetingGlassAction()
+                .fluidAction()
         }
         if self.readiness.showScreenRecordingSettingsAction {
             Button(
@@ -424,7 +424,7 @@ struct MeetingRecordingSettings: View {
                 systemImage: "rectangle.inset.filled.and.person.filled",
                 action: self.onOpenScreenRecordingSettings
             )
-            .meetingGlassAction()
+            .fluidAction()
         }
     }
 }

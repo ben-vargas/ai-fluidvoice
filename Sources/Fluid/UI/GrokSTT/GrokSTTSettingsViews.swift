@@ -1,71 +1,6 @@
 import SwiftUI
 
-extension VoiceEngineSettingsView {
-    /// A model row in the Voice Engine list. While Grok Speech is previewed, its sign-in options sit
-    /// under its row. They belong inside the scrolling list: in the fixed header above it, their height
-    /// raised the window's minimum height past the screen.
-    @ViewBuilder
-    func speechModelRow(for model: SettingsStore.SpeechModel) -> some View {
-        if model == .grokSTT {
-            ScrollViewReader { proxy in
-                VStack(alignment: .leading, spacing: 6) {
-                    self.speechModelCard(for: model)
-
-                    if self.viewModel.previewSpeechModel == model {
-                        GrokSTTCredentialsPanel(settings: self.settings, theme: self.theme)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(self.theme.palette.cardBackground.opacity(0.5))
-                            )
-                            .padding(.leading, 56)
-                            .id(GrokSTTCredentialsPanel.scrollID)
-                    }
-                }
-                .onChange(of: self.viewModel.previewSpeechModel) { _, newValue in
-                    guard newValue == .grokSTT else { return }
-                    // Grok is often the last row, so its options would open below the visible list.
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 50_000_000)
-                        withAnimation(.easeInOut(duration: 0.25)) {
-                            proxy.scrollTo(GrokSTTCredentialsPanel.scrollID, anchor: .bottom)
-                        }
-                    }
-                }
-            }
-        } else {
-            self.speechModelCard(for: model)
-        }
-    }
-}
-
-/// One-line sign-in status for the Voice Engine header. It never wraps, so the header keeps its height.
-struct GrokSTTStatusLine: View {
-    @ObservedObject var settings: SettingsStore
-    let theme: AppTheme
-
-    var body: some View {
-        let isReady = GrokSTTCredentialsPanel.canActivate(.grokSTT)
-        Label(self.text(isReady: isReady), systemImage: isReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-            .font(self.theme.typography.bodySmall)
-            .foregroundStyle(isReady ? Color.fluidGreen : .orange)
-            .lineLimit(1)
-            .truncationMode(.tail)
-    }
-
-    private func text(isReady: Bool) -> String {
-        switch self.settings.grokSTTAuthMode {
-        case .apiKey:
-            return isReady ? "Signs in with your xAI API key" : "Needs an xAI API key from AI Providers"
-        case .grokCLISession:
-            return isReady ? "Signs in with your Grok CLI session" : "No Grok CLI session found"
-        }
-    }
-}
-
-/// The Models sheet owns this value. Closing the sheet discards it without changing billing.
+/// The speech model page owns this value. Leaving the page discards it without changing billing.
 struct GrokCredentialDraft: Equatable {
     var mode: GrokSTTAuthMode
     var cliPath: String
@@ -79,25 +14,27 @@ struct GrokCredentialDraft: Equatable {
         self.mode == .apiKey ? hasKey() : cliStatus.canAttemptSignIn
     }
 
+    /// Whether applying this would change anything. The CLI path only counts in CLI mode.
+    func changes(_ settings: SettingsStore) -> Bool {
+        guard self.mode == settings.grokSTTAuthMode else { return true }
+        return self.mode == .grokCLISession
+            && self.cliPath.trimmingCharacters(in: .whitespacesAndNewlines) != (settings.grokCLIBinaryPath ?? "")
+    }
+
     func apply(to settings: SettingsStore) {
         settings.grokSTTAuthMode = self.mode
         if self.mode == .grokCLISession { settings.grokCLIBinaryPath = self.cliPath }
     }
 }
 
-/// Credentials for Grok Speech, shown under the Grok row while it is previewed in Voice Engine settings.
+/// Credentials for Grok Speech, shown on the speech model page while Grok is chosen there.
 /// The API key itself lives under AI Providers; this only picks how Grok Speech signs in.
 struct GrokSTTCredentialsPanel: View {
-    @ObservedObject var settings: SettingsStore
     let theme: AppTheme
-
-    var draft: Binding<GrokCredentialDraft>?
+    @Binding var draft: GrokCredentialDraft
     var onCLIStatusChange: (GrokCLISessionStatus) -> Void = { _ in }
 
-    static let scrollID = "grok-stt-credentials-panel"
-
     @State private var cliStatus: GrokCLISessionStatus = .missing
-    @State private var cliPathDraft = ""
     @State private var statusRequest = UUID()
 
     /// Cheap check for the Activate button: no network, and no auth.json parse on each render.
@@ -113,7 +50,7 @@ struct GrokSTTCredentialsPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker("Sign in with", selection: self.authModeBinding) {
+            Picker("Sign in with", selection: self.$draft.mode) {
                 ForEach(GrokSTTAuthMode.allCases) { mode in
                     Text(mode.displayName).tag(mode)
                 }
@@ -121,7 +58,7 @@ struct GrokSTTCredentialsPanel: View {
             .pickerStyle(.segmented)
             .frame(maxWidth: 320)
 
-            switch self.authModeBinding.wrappedValue {
+            switch self.draft.mode {
             case .apiKey:
                 self.statusRow(
                     isReady: GrokSTTSharedXAIKeyStore().hasAPIKey,
@@ -137,20 +74,10 @@ struct GrokSTTCredentialsPanel: View {
                         .help("Read your sign-in status again after running grok in Terminal.")
                 }
                 self.note(GrokSTTSettingsCopy.cliSessionExperimental)
-                HStack(spacing: 6) {
-                    TextField("grok CLI path (optional, for session refresh)", text: self.draft?.cliPath ?? self.$cliPathDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .font(self.theme.typography.bodySmall)
-                    if self.draft == nil {
-                        Button("Save") {
-                            self.settings.grokCLIBinaryPath = self.cliPathDraft
-                            self.refreshCLIStatus()
-                        }
-                        .controlSize(.small)
-                        .disabled(self.cliPathDraft.trimmingCharacters(in: .whitespacesAndNewlines) == (self.settings.grokCLIBinaryPath ?? ""))
-                    }
-                }
-                .frame(maxWidth: 420)
+                TextField("grok CLI path (optional, for session refresh)", text: self.$draft.cliPath)
+                    .textFieldStyle(.roundedBorder)
+                    .font(self.theme.typography.bodySmall)
+                    .frame(maxWidth: 420)
             }
 
             self.note(GrokSTTSettingsCopy.clientKeyDeviation)
@@ -158,29 +85,13 @@ struct GrokSTTCredentialsPanel: View {
         }
         .padding(.top, 4)
         .onAppear {
-            self.cliPathDraft = self.settings.grokCLIBinaryPath ?? ""
             self.refreshCLIStatus()
         }
-        .onChange(of: self.authModeBinding.wrappedValue) { _, _ in self.refreshCLIStatus() }
+        .onChange(of: self.draft.mode) { _, _ in self.refreshCLIStatus() }
         .onDisappear { self.statusRequest = UUID() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             self.refreshCLIStatus()
         }
-    }
-
-    private var authModeBinding: Binding<GrokSTTAuthMode> {
-        if let draft { return draft.mode }
-        return Binding(
-            get: { self.settings.grokSTTAuthMode },
-            set: { newValue in
-                guard newValue != self.settings.grokSTTAuthMode else { return }
-                self.settings.grokSTTAuthMode = newValue
-                // A prepared provider may hold the other mode's readiness.
-                if self.settings.selectedSpeechModel == .grokSTT {
-                    AppServices.shared.asr.resetTranscriptionProvider()
-                }
-            }
-        )
     }
 
     private var cliStatusIsReady: Bool {
@@ -208,7 +119,7 @@ struct GrokSTTCredentialsPanel: View {
         let request = UUID()
         self.statusRequest = request
         self.onCLIStatusChange(.missing)
-        guard self.authModeBinding.wrappedValue == .grokCLISession else { return }
+        guard self.draft.mode == .grokCLISession else { return }
         Task { @MainActor in
             let status = await Task.detached(priority: .userInitiated) { GrokCLIAuthStore().sessionStatus() }.value
             guard self.statusRequest == request else { return }
@@ -232,46 +143,5 @@ struct GrokSTTCredentialsPanel: View {
             .font(self.theme.typography.caption)
             .foregroundStyle(self.theme.palette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-/// Language menu shown next to the Active badge.
-struct GrokSTTLanguageMenu: View {
-    @ObservedObject var settings: SettingsStore
-
-    var body: some View {
-        Menu {
-            Button {
-                self.settings.selectedGrokSTTLanguageCode = nil
-            } label: {
-                self.row(title: "Automatic", isSelected: self.settings.selectedGrokSTTLanguageCode == nil)
-            }
-            Divider()
-            ForEach(self.sortedCodes, id: \.self) { code in
-                Button {
-                    self.settings.selectedGrokSTTLanguageCode = code
-                } label: {
-                    self.row(title: GrokSTTLanguage.displayName(for: code), isSelected: self.settings.selectedGrokSTTLanguageCode == code)
-                }
-            }
-        } label: {
-            Label(GrokSTTLanguage.displayName(for: self.settings.selectedGrokSTTLanguageCode), systemImage: "globe")
-        }
-        .fluidDropdownStyle()
-    }
-
-    private var sortedCodes: [String] {
-        GrokSTTLanguage.codes.sorted {
-            GrokSTTLanguage.displayName(for: $0).localizedCaseInsensitiveCompare(GrokSTTLanguage.displayName(for: $1)) == .orderedAscending
-        }
-    }
-
-    private func row(title: String, isSelected: Bool) -> some View {
-        HStack {
-            Text(title)
-            if isSelected {
-                Image(systemName: "checkmark")
-            }
-        }
     }
 }

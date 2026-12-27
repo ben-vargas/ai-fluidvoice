@@ -48,9 +48,12 @@ enum SidebarItem: Hashable, CaseIterable {
     }
 }
 
-enum ModelsSection {
+enum ModelsSection: Equatable {
     case speechPicker
+    case speechPreview(SettingsStore.SpeechModel)
     case cleanupPicker
+    case cleanupPreview(String)
+    case cleanupManagement
     case overview
     case cloudProviders
     case cleanupStyles

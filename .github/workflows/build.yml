@@ -126,6 +126,20 @@ jobs:
         toolchain="$(printf '%s\n%s\n' "$version" "$(sw_vers -buildVersion)" | shasum -a 256 | cut -c1-16)"
         printf 'toolchain=%s\n' "$toolchain" >> "$GITHUB_OUTPUT"
 
+    # Some runner images ship an Xcode without it, and the app compiles a .metal file.
+    - name: Install Metal Toolchain if missing
+      run: |
+        set -euo pipefail
+        if ! xcrun metal --version; then
+          xcodebuild -downloadComponent MetalToolchain
+          # The download can finish before macOS registers the toolchain.
+          for _ in {1..24}; do
+            if xcrun --no-cache metal --version; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+        fi
+
     # Xcode revalidates compiler inputs. Rebuild and test from clean intermediates.
     - name: Cache Xcode compiler results and Swift packages
       uses: actions/cache@v4

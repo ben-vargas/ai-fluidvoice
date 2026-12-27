@@ -13,6 +13,12 @@ actor GrokSTTDictationController {
         var keyterms: [String]
     }
 
+    struct Preview: Equatable {
+        var text = ""
+        /// Samples from the start of the recording that `text` accounts for.
+        var coveredSamples = 0
+    }
+
     typealias SessionFactory = @Sendable (StreamingSTTSessionConfiguration) -> any StreamingTranscriptionSession
     typealias RESTTranscriber = @Sendable ([Float], Configuration) async throws -> String
 
@@ -40,14 +46,16 @@ actor GrokSTTDictationController {
     }
 
     /// Sends newly captured audio and returns the live transcript for this recording.
-    func preview(_ samples: [Float], generation: UInt64, configuration: Configuration) -> String {
+    func preview(_ samples: [Float], generation: UInt64, configuration: Configuration) -> Preview {
         self.adopt(generation: generation, configuration: configuration)
         self.lastActivity = Date()
-        guard let session = self.openSessionIfNeeded() else { return "" }
+        guard let session = self.openSessionIfNeeded() else { return Preview() }
         if self.created, session.transportError == nil {
             self.send(samples, includePartialFrame: false, respectQueueLimit: true)
         }
-        return session.transcript
+        let live = session.livePreview
+        let heard = min(live.heardThrough * Double(GrokSTTAudioConverter.sampleRate), Double(self.sentSamples))
+        return Preview(text: live.text, coveredSamples: Int(heard))
     }
 
     /// Sends the rest of the recording, waits for the socket's final text, and falls

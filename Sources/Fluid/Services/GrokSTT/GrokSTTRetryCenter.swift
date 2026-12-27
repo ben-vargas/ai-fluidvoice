@@ -13,7 +13,6 @@ import SwiftUI
 final class GrokSTTRetryCenter {
     static let shared = GrokSTTRetryCenter()
 
-    static let maxDuration: TimeInterval = 10 * 60
     static let ttl: TimeInterval = 15 * 60
 
     struct Pending {
@@ -90,16 +89,14 @@ final class GrokSTTRetryCenter {
         isPlainDictation: Bool = false
     ) {
         self.invalidateAttempt()
-        let maxSamples = GrokSTTAudioConverter.sampleRate * Int(Self.maxDuration)
-        let kept = samples.count > maxSamples ? Array(samples.prefix(maxSamples)) : samples
         self.pending = Pending(
-            samples: kept,
+            samples: samples,
             createdAt: self.now(),
             error: error,
             configuration: configuration,
             isPlainDictation: isPlainDictation
         )
-        GrokSTTLog.info("retry_retained samples=\(kept.count)")
+        GrokSTTLog.info("retry_retained samples=\(samples.count)")
         self.scheduleExpiry()
         self.panel?.showFailure(
             message: error.errorDescription ?? "Grok couldn't transcribe that recording.",
@@ -349,8 +346,6 @@ private struct GrokSTTFailureState {
 
 private struct GrokSTTFailureView: View {
     let state: GrokSTTFailureState
-    @State private var isPrimaryHovered = false
-    @State private var isDismissHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -380,8 +375,7 @@ private struct GrokSTTFailureView: View {
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Button("Dismiss", action: self.state.onDismiss)
-                    .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isDismissHovered))
-                    .onHover { self.isDismissHovered = $0 }
+                    .fluidAction()
                 if self.isRecovered {
                     Button(action: self.state.onCopy) {
                         HStack(spacing: 5) {
@@ -390,8 +384,7 @@ private struct GrokSTTFailureView: View {
                             Text("Copy")
                         }
                     }
-                    .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isPrimaryHovered))
-                    .onHover { self.isPrimaryHovered = $0 }
+                    .fluidAction()
                 } else if self.state.canRetry {
                     Button(action: self.state.onRetry) {
                         HStack(spacing: 5) {
@@ -404,8 +397,7 @@ private struct GrokSTTFailureView: View {
                             Text(self.state.isRetrying ? "Retrying…" : "Retry")
                         }
                     }
-                    .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isPrimaryHovered))
-                    .onHover { self.isPrimaryHovered = $0 }
+                    .fluidAction()
                     .disabled(self.state.isRetrying)
                 }
             }

@@ -28,7 +28,23 @@ nonisolated enum GrokSTTSettingsCopy {
         "Uses your signed-in Grok CLI session (~/.grok/auth.json), read-only. xAI does not document this token for " +
         "speech-to-text, so it may stop working. FluidVoice never writes that file."
 
+    static let dictionaryTraining =
+        "Grok can't learn from recordings. It uses your saved words as hints, so type the wrong versions here, or " +
+        "switch to a local speech model to record your pronunciation."
+
     static let clientKeyDeviation =
         "xAI recommends proxying WebSockets instead of using keys in client apps. FluidVoice sends your own key or " +
         "CLI token directly from this Mac. Don't use a team-shared key."
+}
+
+extension DictionaryWordWizardStep {
+    /// Learning from recordings needs a local engine; with a cloud engine the word is typed instead.
+    func available(with model: SettingsStore.SpeechModel) -> DictionaryWordWizardStep {
+        self == .recording && model.isCloudEngine ? .manual : self
+    }
+
+    /// Where to be when this step may have stopped being available: here, or back at the word.
+    func orSpelling(with model: SettingsStore.SpeechModel) -> DictionaryWordWizardStep {
+        self.available(with: model) == self ? self : .spelling
+    }
 }

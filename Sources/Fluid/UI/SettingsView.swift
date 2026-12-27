@@ -21,6 +21,7 @@ struct SettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var updater = SimpleUpdater.shared
+    @ObservedObject private var seasonalTheme = SeasonalTheme.shared
     let selectedSection: SettingsSection
     let searchResults: [SettingsSearchResult]
     let searchScrollRequest: Int
@@ -53,11 +54,8 @@ struct SettingsView: View {
     @State private var cachedDefaultInputUID: String = ""
     @State private var cachedDefaultOutputName: String = ""
 
-    // Detailed analytics consent UI state (default ON; daily activity remains enabled)
-    @State private var shareDetailedAnalytics: Bool = SettingsStore.shared.shareDetailedAnalytics
     @State private var showAnalyticsPrivacy: Bool = false
-    @State private var pendingDetailedAnalyticsValue: Bool? = nil
-    @State private var showDetailedAnalyticsConfirmation: Bool = false
+    @State private var analyticsOptOut: AnalyticsReport?
     @State private var rollbackVersion: String = ""
     @State private var isRollingBack: Bool = false
     @State private var rollbackOptions: [SimpleUpdater.ReleaseBuildOption] = []
@@ -82,45 +80,6 @@ struct SettingsView: View {
 
     private func isRecording(_ target: ShortcutRecordingTarget) -> Bool {
         self.activeShortcutRecordingTarget == target
-    }
-
-    private var detailedAnalyticsToggleBinding: Binding<Bool> {
-        Binding(
-            get: {
-                self.pendingDetailedAnalyticsValue ?? self.shareDetailedAnalytics
-            },
-            set: { newValue in
-                // User is trying to turn OFF → ask first
-                if self.shareDetailedAnalytics, !newValue {
-                    self.pendingDetailedAnalyticsValue = false
-                    self.showDetailedAnalyticsConfirmation = true
-
-                    return
-                }
-
-                // Normal ON path
-                self.shareDetailedAnalytics = newValue
-                self.applyAnalyticsConsentChange(newValue)
-            }
-        )
-    }
-
-    private var detailedAnalyticsConfirmationBinding: Binding<Bool> {
-        Binding(
-            get: { self.showDetailedAnalyticsConfirmation },
-            set: { newValue in
-                // Only open modal if we have a pending value
-                if newValue {
-                    if self.pendingDetailedAnalyticsValue != nil {
-                        self.showDetailedAnalyticsConfirmation = true
-                    }
-                } else {
-                    // Closing the modal: reset pending state
-                    self.showDetailedAnalyticsConfirmation = false
-                    self.pendingDetailedAnalyticsValue = nil
-                }
-            }
-        )
     }
 
     private var currentAppVersion: String {
@@ -207,26 +166,11 @@ struct SettingsView: View {
             }
         }
         .id(self.selectedSection)
-        .sheet(isPresented: self.$showAnalyticsPrivacy) {
+        .fluidPopup(isPresented: self.$showAnalyticsPrivacy, size: .fitted) {
             AnalyticsPrivacyView()
-                .frame(minWidth: 520, minHeight: 520)
-                .appTheme(self.theme)
         }
-        .sheet(isPresented: self.detailedAnalyticsConfirmationBinding) {
-            AnalyticsConfirmationView(
-                onConfirm: {
-                    if let pending = pendingDetailedAnalyticsValue {
-                        self.shareDetailedAnalytics = pending
-                        self.applyAnalyticsConsentChange(pending)
-                    }
-                    self.pendingDetailedAnalyticsValue = nil
-                    self.showDetailedAnalyticsConfirmation = false
-                },
-                onCancel: {
-                    self.pendingDetailedAnalyticsValue = nil
-                    self.showDetailedAnalyticsConfirmation = false
-                }
-            )
+        .fluidPopup(item: self.$analyticsOptOut, size: .fitted) { report in
+            self.analyticsOptOutConfirmation(for: report)
         }
         .task(id: self.selectedSection) {
             await self.prepareSelectedSection()
@@ -234,6 +178,24 @@ struct SettingsView: View {
         .onChange(of: self.visualizerNoiseThreshold) { _, newValue in
             SettingsStore.shared.visualizerNoiseThreshold = newValue
         }
+    }
+
+    static func analyticsToggleBinding(
+        for report: AnalyticsReport,
+        sharing: Binding<Bool>,
+        confirmingOptOut: Binding<AnalyticsReport?>
+    ) -> Binding<Bool> {
+        Binding(
+            get: { sharing.wrappedValue },
+            set: { requested in
+                guard confirmingOptOut.wrappedValue == nil, requested != sharing.wrappedValue else { return }
+                if requested {
+                    sharing.wrappedValue = true
+                } else {
+                    confirmingOptOut.wrappedValue = report
+                }
+            }
+        )
     }
 
     private var fluidMeetPage: some View {
@@ -468,8 +430,16 @@ struct SettingsView: View {
                 }
                 .shownInSettingsSection(.audio, selectedSection: self.selectedSection)
 
-                // Overlay: its look (bottom overlay only), where and how it shows, and the visualizer.
+                // Overlay: where it shows first, since that decides the rows below; then its look (bottom
+                // overlay only), how it behaves, and the visualizer.
                 VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+                    FluidSettingsGroup {
+                        FluidSettingsRow(title: "Overlay Position", description: "Where the recording indicator appears on screen.") {
+                            OverlayPositionPicker()
+                        }
+                        .settingsSearchTarget(.overlayPosition)
+                    }
+
                     if self.settings.overlayPosition == .bottom {
                         FluidSettingsGroup(title: "Look") {
                             self.overlayMaterialSettings
@@ -477,20 +447,9 @@ struct SettingsView: View {
                     }
 
                     FluidSettingsGroup(
-                        title: "Placement & Behavior",
+                        title: "Behavior",
                         footnote: self.asr.isRunning ? "Settings are disabled during active recording." : nil
                     ) {
-                        FluidSettingsRow(title: "Overlay Position", description: "Where the recording indicator appears on screen.") {
-                            FluidDropdownPicker("Overlay position", selectedTitle: self.settings.overlayPosition.displayName, selection: self.$settings.overlayPosition) {
-                                ForEach(SettingsStore.OverlayPosition.allCases, id: \.self) { position in
-                                    Text(position.displayName).tag(position)
-                                }
-                            }
-                            .fluidDropdownStyle()
-                            .frame(width: 170, alignment: .trailing)
-                        }
-                        .settingsSearchTarget(.overlayPosition)
-
                         FluidSettingsRow(
                             title: self.settings.overlayPosition == .bottom ? "Dictation Overlay Size" : "Notch Style",
                             description: self.settings.overlayPosition == .bottom
@@ -525,7 +484,7 @@ struct SettingsView: View {
                             FluidSettingsRow(title: "Bottom Offset", description: "Distance from the bottom of the screen.") {
                                 HStack(spacing: 6) {
                                     Slider(value: self.$settings.overlayBottomOffset, in: 20...500)
-                                        .tint(self.theme.look.switchOn)
+                                        .fluidSlider()
                                         .controlSize(.small)
                                         .frame(width: 110)
                                         .accessibilityLabel("Bottom offset")
@@ -576,6 +535,7 @@ struct SettingsView: View {
                             }
                             self.overlaySliderLine(low: "More", high: "Less", value: String(format: "%.2f", self.visualizerNoiseThreshold)) {
                                 Slider(value: self.$visualizerNoiseThreshold, in: 0.01...0.8, step: 0.01)
+                                    .fluidSlider()
                                     .accessibilityLabel("Sensitivity")
                             }
                         }
@@ -600,6 +560,7 @@ struct SettingsView: View {
                                     in: Double(SettingsStore.transcriptionPreviewCharLimitRange.lowerBound)...Double(SettingsStore.transcriptionPreviewCharLimitRange.upperBound),
                                     step: Double(SettingsStore.transcriptionPreviewCharLimitStep)
                                 )
+                                .fluidSlider()
                                 .accessibilityLabel("Transcription preview length")
                             }
                         }
@@ -775,7 +736,7 @@ struct SettingsView: View {
             guard confirm.runModal() == .alertFirstButtonReturn else { return }
 
             try await BackupService.shared.restore(document)
-            self.syncLocalSettingsAfterBackupRestore()
+            self.refreshAudioHistoryUsage()
 
             self.presentInfoAlert(
                 title: "Backup Imported",
@@ -787,13 +748,6 @@ struct SettingsView: View {
                 message: error.localizedDescription
             )
         }
-    }
-
-    private func syncLocalSettingsAfterBackupRestore() {
-        self.shareDetailedAnalytics = SettingsStore.shared.shareDetailedAnalytics
-        self.pendingDetailedAnalyticsValue = nil
-        self.showDetailedAnalyticsConfirmation = false
-        self.refreshAudioHistoryUsage()
     }
 
     private func refreshAudioHistoryUsage() {
@@ -894,11 +848,6 @@ struct SettingsView: View {
         alert.runModal()
     }
 
-    private func applyAnalyticsConsentChange(_ enabled: Bool) {
-        SettingsStore.shared.shareDetailedAnalytics = enabled
-        AnalyticsService.shared.setDetailedAnalyticsEnabled(enabled)
-    }
-
     // MARK: - Helper Views
 
     private func backupUtilityRow() -> some View {
@@ -929,9 +878,7 @@ struct SettingsView: View {
                 )
                 .fluidText(.body)
                 .foregroundStyle(self.theme.look.secondaryText)
-                ProgressView(value: self.audioHistoryUsageFraction())
-                    .progressViewStyle(.linear)
-                    .tint(self.theme.look.switchOn)
+                FluidProgressBar(fraction: self.audioHistoryUsageFraction())
                     .frame(maxWidth: 220)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -940,13 +887,9 @@ struct SettingsView: View {
                 Text("Budget")
                     .fluidText(.label)
                     .foregroundStyle(self.theme.look.secondaryText)
-                TextField("4", text: self.$audioHistoryBudgetText)
-                    .textFieldStyle(.plain)
-                    .fluidText(.body)
+                FluidTextField("4", text: self.$audioHistoryBudgetText)
                     .multilineTextAlignment(.trailing)
-                    .padding(.horizontal, 8)
-                    .frame(width: 58, height: 28)
-                    .fluidDropdownSurface(cornerRadius: 8)
+                    .frame(width: 58)
                     .accessibilityLabel("Audio budget in gigabytes")
                 Text("GB")
                     .fluidText(.label)
@@ -1134,9 +1077,8 @@ struct SettingsView: View {
                     self.removeDictationPackage(package)
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
                 }
-                .fluidGlassAction(circular: true, quiet: true)
+                .fluidAction(size: .icon, quiet: true)
                 .disabled(self.isRecordingAnyShortcut || isLastShortcut)
                 .accessibilityLabel("Remove \(package.key.displayString) shortcut")
                 .help(isLastShortcut ? "You need at least one dictation shortcut" : "Remove shortcut")
@@ -1415,10 +1357,8 @@ private extension SettingsView {
                     self.removeMicrophonePriorityEntry(entry)
                 } label: {
                     Image(systemName: "trash")
-                        .font(.fluidSystem(size: 11, weight: .semibold))
-                        .frame(width: 24, height: 24)
                 }
-                .buttonStyle(FluidHoverIconButtonStyle())
+                .fluidAction(size: .icon, quiet: true)
                 .disabled(self.isMicrophonePriorityEditingDisabled)
                 .help("Remove \(entry.name) from microphone priority")
                 .accessibilityLabel("Remove \(entry.name)")
@@ -1536,7 +1476,7 @@ private extension SettingsView {
         switch self.selectedSection {
         case .general:
             self.refreshRollbackState()
-            self.settings.refreshLaunchAtStartupStatus(clearError: true, logMismatch: false)
+            await self.settings.refreshLaunchAtStartupStatusInBackground()
             await self.loadRollbackVersions()
         case .audio:
             await self.prepareAudioSettings()
@@ -1666,34 +1606,13 @@ struct FillerWordsEditor: View {
 
             FlowLayout(spacing: 6) {
                 ForEach(self.fillerWords, id: \.self) { word in
-                    HStack(spacing: 2) {
-                        Text(word)
-                            .fluidText(.body)
-                            .foregroundStyle(self.theme.look.text)
-                        Button {
-                            self.removeWord(word)
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.fluidSystem(size: 9, weight: .semibold))
-                                .frame(width: 16, height: 16)
-                        }
-                        .buttonStyle(FluidHoverIconButtonStyle())
-                        .accessibilityLabel("Remove \(word)")
-                    }
-                    .padding(.leading, 10)
-                    .padding(.trailing, 4)
-                    .padding(.vertical, 3)
-                    .background(self.theme.look.quietFill, in: Capsule())
+                    FluidChip(text: word) { self.removeWord(word) }
                 }
             }
 
             HStack(spacing: 8) {
-                TextField("Add word", text: self.$newWord)
-                    .textFieldStyle(.plain)
-                    .fluidText(.body)
-                    .padding(.horizontal, 10)
-                    .frame(width: 140, height: 28)
-                    .fluidDropdownSurface(cornerRadius: 8)
+                FluidTextField("Add word", text: self.$newWord)
+                    .frame(width: 140)
                     .onSubmit { self.addWord() }
 
                 Button("Add") { self.addWord() }
@@ -1881,18 +1800,14 @@ private extension SettingsView {
                         description: "Say “literal \(self.settings.spokenSendPhrase)” to type it instead.",
                         indent: Self.shortcutsSubRowIndent
                     ) {
-                        TextField(
+                        FluidTextField(
                             "send it",
                             text: Binding(
                                 get: { self.settings.spokenSendPhrase },
                                 set: { self.settings.spokenSendPhrase = $0 }
                             )
                         )
-                        .textFieldStyle(.plain)
-                        .fluidText(.body)
-                        .padding(.horizontal, 10)
-                        .frame(width: ShortcutKeyField.width, height: ShortcutKeyField.height)
-                        .fluidDropdownSurface(cornerRadius: 10)
+                        .frame(width: ShortcutKeyField.width)
                         .accessibilityLabel("Spoken Send phrase")
                     }
 
@@ -2005,79 +1920,6 @@ private struct DictionarySuggestionsSettingsRow: View {
     }
 }
 
-// MARK: - Analytics modal confirmation
-
-struct AnalyticsConfirmationView: View {
-    let onConfirm: () -> Void
-    let onCancel: () -> Void
-    @Environment(\.theme) private var theme
-
-    private var contactInfoText: AttributedString {
-        var text = AttributedString(
-            "If you have any concerns we would love to hear about it, please email alticdev@gmail.com or file an issue in our GitHub."
-        )
-
-        if let emailRange = text.range(of: "alticdev@gmail.com") {
-            text[emailRange].link = URL(string: "mailto:alticdev@gmail.com")
-            text[emailRange].foregroundColor = self.theme.look.text
-            text[emailRange].underlineStyle = .single
-        }
-
-        if let githubRange = text.range(of: "GitHub") {
-            text[githubRange].link = URL(string: "https://github.com/altic-dev/FluidVoice")
-            text[githubRange].foregroundColor = self.theme.look.text
-            text[githubRange].underlineStyle = .single
-        }
-
-        return text
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Stop sharing detailed anonymous analytics?")
-                .fluidText(.sheetTitle)
-
-            Text("We never collect audio, transcription text, prompts, or other personal information.")
-                .fluidText(.body)
-                .foregroundStyle(self.theme.look.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(self.theme.look.sheet)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(self.theme.look.edge.opacity(0.6), lineWidth: 1)
-                )
-
-            Text(self.contactInfoText)
-                .fluidText(.body)
-                .foregroundStyle(self.theme.look.secondaryText)
-                .textSelection(.enabled)
-
-            FluidHairline()
-
-            HStack {
-                Spacer()
-
-                Button("Cancel") {
-                    self.onCancel()
-                }
-                .fluidAction()
-
-                Button("Stop Detailed Analytics") {
-                    self.onConfirm()
-                }
-                .fluidAction(.primary)
-            }
-        }
-        .padding(20)
-        .frame(width: 420)
-    }
-}
-
 private extension SettingsView {
     var returnToStartingFieldToggle: some View {
         self.switchRow(
@@ -2117,7 +1959,7 @@ private extension SettingsView {
                 .foregroundStyle(self.theme.look.secondaryText)
                 .frame(width: 36, alignment: .leading)
             slider()
-                .tint(self.theme.look.switchOn)
+                .fluidSlider()
             Text(high)
                 .fluidText(.label)
                 .foregroundStyle(self.theme.look.secondaryText)
@@ -2222,6 +2064,7 @@ private extension SettingsView {
             } else {
                 self.accessibilityAccessGroup
             }
+            self.analyticsPrivacyGroup
         }
     }
 
@@ -2338,7 +2181,7 @@ private extension SettingsView {
                             TranscriptionSoundPlayer.shared.playPreviewAtVolume(SettingsStore.shared.transcriptionSoundVolume)
                         }
                     }
-                    .tint(self.theme.look.switchOn)
+                    .fluidSlider()
                     .frame(width: 170)
                     .accessibilityLabel("Volume")
                 }
@@ -2446,24 +2289,70 @@ private extension SettingsView {
         FluidSettingsGroup(title: "Dictionary") {
             DictionarySuggestionsSettingsRow()
         }
+    }
 
-        FluidSettingsGroup(title: "Privacy") {
+    private func analyticsToggle(for report: AnalyticsReport) -> Binding<Bool> {
+        Self.analyticsToggleBinding(
+            for: report,
+            sharing: Binding(
+                get: { self.settings.shares(report) },
+                set: { self.settings.setSharing($0, for: report) }
+            ),
+            confirmingOptOut: self.$analyticsOptOut
+        )
+    }
+
+    private func analyticsOptOutConfirmation(for report: AnalyticsReport) -> some View {
+        let other: AnalyticsReport = report == .daily ? .detailed : .daily
+        let remaining = other == .daily ? "Daily usage sharing will stay on." : "Detailed analytics will stay on."
+        let message = self.settings.shares(other) ? remaining : "This will stop all analytics."
+        let spacing = self.theme.metrics.spacing
+        return VStack(alignment: .leading, spacing: spacing.xl) {
+            Text(report == .daily ? "Turn off daily usage sharing?" : "Turn off detailed analytics?")
+                .fluidText(.sheetTitle)
+            Text("Unsent reports for this setting will be deleted. \(message)")
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: spacing.sm) {
+                Button("Cancel") { self.analyticsOptOut = nil }
+                    .fluidAction(size: .large, fillsWidth: true)
+                    .keyboardShortcut(.cancelAction)
+                Button("Turn Off") {
+                    self.settings.setSharing(false, for: report)
+                    self.analyticsOptOut = nil
+                }
+                .fluidAction(.primary, size: .large, fillsWidth: true)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(spacing.xxl)
+        .frame(width: AppTheme.Look.confirmationWidth)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(self.theme.look.sheet)
+    }
+
+    private var analyticsPrivacyGroup: some View {
+        FluidSettingsGroup(title: "Privacy", footnote: "Turn off both switches to stop all analytics.") {
+            self.switchRow(
+                title: "Share daily usage",
+                description: "Send just one ping a day to help us count how many people use FluidVoice.",
+                isOn: self.analyticsToggle(for: .daily)
+            )
             FluidSettingsRow(
-                title: "Share Detailed Anonymous Analytics",
-                description: "Share anonymous daily feature, insertion performance, onboarding, and model metrics. " +
-                    "When off, FluidVoice still records the anonymous daily activity signal and, in beta builds, daily ASR and Fluid Intelligence timing summaries. " +
-                    "Never includes transcription text or prompts."
+                title: "Share detailed analytics",
+                description: "Share feature use, performance and device details."
             ) {
                 HStack(spacing: self.theme.metrics.spacing.md) {
                     Button("What we collect") { self.showAnalyticsPrivacy = true }
                         .fluidAction()
-                    Toggle("Share Detailed Anonymous Analytics", isOn: self.detailedAnalyticsToggleBinding)
+                    Toggle("Share detailed analytics", isOn: self.analyticsToggle(for: .detailed))
                         .fluidSettingsSwitch()
                 }
                 .fixedSize()
             }
-            .settingsSearchTarget(.analyticsPrivacy)
         }
+        .settingsSearchTarget(.analyticsPrivacy)
     }
 
     // MARK: - General page
@@ -2507,6 +2396,20 @@ private extension SettingsView {
                     self.accentColorSwatches
                 }
                 .settingsSearchTarget(.accentColor)
+
+                if let theme = self.seasonalTheme.current {
+                    self.switchRow(
+                        title: theme == .snow ? "Snowfall" : "Summer Sun",
+                        description: theme == .snow
+                            ? "Snow falls behind your pages from December 15 and stops on January 15."
+                            : "Sunlight glows behind your pages from December 15 and stops on January 15.",
+                        isOn: Binding(
+                            get: { SettingsStore.shared.seasonalThemeEnabled },
+                            set: { SettingsStore.shared.seasonalThemeEnabled = $0 }
+                        )
+                    )
+                    .settingsSearchTarget(theme == .snow ? .snowfall : .summerSun)
+                }
             }
 
             self.updatesGroup
@@ -2526,7 +2429,7 @@ private extension SettingsView {
                         isSelected: isSelected
                     )
                 }
-                .buttonStyle(FluidHoverIconButtonStyle())
+                .fluidAction(size: .icon, quiet: true)
                 .accessibilityLabel(option.rawValue)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .help(option.rawValue)
@@ -2543,7 +2446,7 @@ private extension SettingsView {
                     isSelected: isCustom
                 )
             }
-            .buttonStyle(FluidHoverIconButtonStyle())
+            .fluidAction(size: .icon, quiet: true)
             .accessibilityLabel("Custom")
             .accessibilityAddTraits(isCustom ? .isSelected : [])
             .help("Custom")
@@ -2887,7 +2790,7 @@ private struct ShortcutListenerStatusRow: View {
             }
         case .unavailable:
             FluidSettingsRow(title: "Keyboard shortcuts are unavailable", description: "Check FluidVoice in macOS Accessibility settings, then try again.") {
-                Button("Try again") { self.manager.reinitialize() }.fluidGlassAction()
+                Button("Try again") { self.manager.reinitialize() }.fluidAction()
             }
         }
     }

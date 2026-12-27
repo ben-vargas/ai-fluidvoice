@@ -117,7 +117,7 @@ struct FileTranscriptionView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(self.pageAnimation, value: isShowingHome)
-        .background(self.theme.palette.windowBackground)
+        .fluidCanvas()
         .clipped()
         .overlay(alignment: .topTrailing) {
             if self.showingCopyConfirmation {
@@ -125,14 +125,13 @@ struct FileTranscriptionView: View {
                     .font(self.theme.typography.caption)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(self.theme.palette.accent.opacity(0.9))
-                    .foregroundColor(.white)
-                    .cornerRadius(8)
+                    .foregroundStyle(self.theme.look.primaryAction.label)
+                    .background(self.theme.look.primaryAction.body.top, in: Capsule())
                     .padding()
                     .transition(self.reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
-        .sheet(item: self.$speakerEditor) { request in
+        .fluidPopup(item: self.$speakerEditor, size: .fitted, dismissesOnOutsideClick: false) { request in
             FileTranscriptSpeakersSheet(
                 entry: request.entry,
                 focusedSpeaker: request.focusedSpeaker,
@@ -291,22 +290,18 @@ struct FileTranscriptionView: View {
                         Spacer(minLength: self.theme.metrics.spacing.sm)
                         FluidGlassControlGroup {
                             HStack(spacing: self.theme.metrics.spacing.sm) {
-                                Button {
+                                FluidCloseButton(title: "Remove selected file") {
                                     self.selectedFileURL = nil
                                     self.transcriptionService.reset()
-                                } label: {
-                                    Image(systemName: "xmark")
                                 }
-                                .meetingGlassAction(circular: true)
                                 .disabled(self.transcriptionService.isTranscribing)
-                                .accessibilityLabel("Remove selected file")
                                 .help("Remove file")
                                 Button {
                                     Task { await self.transcribeFile() }
                                 } label: {
                                     Label(self.transcriptionService.isTranscribing ? "Transcribing…" : "Transcribe", systemImage: "waveform")
                                 }
-                                .meetingGlassAction(prominent: true)
+                                .fluidAction(.primary)
                                 .disabled(self.transcriptionService.isTranscribing || self.conflictingActivity != nil)
                                 .help(self.conflictingActivity != nil ? "Wait for the active transcription to finish" : "Transcribe the selected file")
                             }
@@ -319,7 +314,7 @@ struct FileTranscriptionView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if SpeakerDiarizationService.isSupported {
-                        Divider()
+                        FluidHairline()
                         HStack(spacing: self.theme.metrics.spacing.md) {
                             Toggle("Label speakers", isOn: self.$settings.fileTranscriptionSpeakerLabelsEnabled)
                                 .fluidSwitch()
@@ -390,8 +385,7 @@ struct FileTranscriptionView: View {
 
     private var progressCard: some View {
         VStack(spacing: 16) {
-            ProgressView(value: self.transcriptionService.progress)
-                .progressViewStyle(.linear)
+            FluidProgressBar(fraction: self.transcriptionService.progress)
 
             HStack {
                 ProgressView()
@@ -427,10 +421,10 @@ struct FileTranscriptionView: View {
                     self.progressCard
                 }
                 if let error = self.transcriptionService.error {
-                    self.errorCard(error: error)
+                    self.errorCard(error) { self.transcriptionService.reset() }
                 }
                 if let message = self.dropErrorMessage {
-                    self.dropErrorCard(message: message)
+                    self.errorCard(message) { self.dropErrorMessage = nil }
                 }
                 // Sits right above the list it searches.
                 FluidListHeader(
@@ -445,7 +439,7 @@ struct FileTranscriptionView: View {
                         Button("Delete all", systemImage: "trash", role: .destructive) {
                             self.showingDeleteAllConfirmation = true
                         }
-                        .fluidGlassAction(tone: self.theme.palette.secondaryText, quiet: true)
+                        .fluidAction(quiet: true)
                     }
                 }
             }
@@ -465,7 +459,7 @@ struct FileTranscriptionView: View {
                 onDelete: { self.pendingDeleteEntry = $0 }
             )
         }
-        .fluidPageColumn(.standard)
+        .fluidPageColumn()
     }
 
     private func exportTranscript(_ entry: FileTranscriptionEntry, format: ExportFormat) {
@@ -482,7 +476,7 @@ struct FileTranscriptionView: View {
                 Button { self.openTranscriptID = nil } label: {
                     Label("All transcripts", systemImage: "chevron.left")
                 }
-                .meetingGlassAction()
+                .fluidAction()
                 .keyboardShortcut("[", modifiers: .command)
                 Spacer()
                 if self.transcriptionService.isTranscribing {
@@ -495,20 +489,20 @@ struct FileTranscriptionView: View {
                     Button { self.openTranscriptID = nil } label: {
                         Label("Transcription failed", systemImage: "exclamationmark.triangle")
                     }
-                    .meetingGlassAction(tone: self.theme.palette.warning)
+                    .fluidAction()
                     .help(error)
                     .accessibilityHint("Return to the upload to view the error and try again")
                 }
                 Button(action: self.newTranscript) {
                     Label("New transcript", systemImage: "plus")
                 }
-                .meetingGlassAction()
+                .fluidAction()
                 .disabled(self.transcriptionService.isTranscribing)
                 .keyboardShortcut("n", modifiers: .command)
             }
             .padding(.horizontal, FluidPageLayout.inset)
             .padding(.vertical, 12)
-            Divider()
+            FluidHairline()
 
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
@@ -531,7 +525,7 @@ struct FileTranscriptionView: View {
                     }
                 }
                 .padding(self.theme.metrics.spacing.lg)
-                Divider()
+                FluidHairline()
                 if entry.speakerSegments.isEmpty {
                     if let notice = entry.speakerLabelingNotice {
                         self.speakerNotice(notice)
@@ -583,7 +577,6 @@ struct FileTranscriptionView: View {
             .padding(.horizontal, FluidPageLayout.inset)
             .padding(.top, FluidPageLayout.inset)
         }
-        .background(self.theme.palette.windowBackground)
     }
 
     private func transcriptMetadata(entry: FileTranscriptionEntry) -> some View {
@@ -609,12 +602,9 @@ struct FileTranscriptionView: View {
                     } label: {
                         Label("Edit speakers", systemImage: "person.2")
                     }
-                    .meetingGlassAction()
+                    .fluidAction()
                 }
-                Button { self.copyToClipboard(entry.text) } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
-                }
-                .meetingGlassAction()
+                FluidCopyButton(help: "Copy transcript", title: "Copy") { ClipboardService.copyToClipboard(entry.text) }
                 Menu {
                     ForEach(ExportFormat.allCases, id: \.self) { format in
                         Button(format.rawValue) { self.exportTranscript(entry, format: format) }
@@ -622,7 +612,7 @@ struct FileTranscriptionView: View {
                 } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
                 }
-                .meetingGlassAction()
+                .fluidAction()
                 Menu {
                     Button("Delete transcript…", systemImage: "trash", role: .destructive) {
                         self.pendingDeleteEntry = entry
@@ -631,7 +621,7 @@ struct FileTranscriptionView: View {
                     Image(systemName: "ellipsis")
                 }
                 .menuIndicator(.hidden)
-                .meetingGlassAction(circular: true)
+                .fluidAction(size: .icon)
                 .accessibilityLabel("Transcript actions")
             }
         }
@@ -646,58 +636,15 @@ struct FileTranscriptionView: View {
 
     // MARK: - Error Card
 
-    private func errorCard(error: String) -> some View {
+    private func errorCard(_ message: String, dismiss: @escaping () -> Void) -> some View {
         HStack {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundColor(.red)
-
-            Text(error)
-                .font(self.theme.typography.bodySmall)
-
+            FluidWarningLabel(message)
             Spacer()
-
-            Button("Dismiss") {
-                self.transcriptionService.reset()
-            }
-            .fluidGlassAction()
+            Button("Dismiss", action: dismiss)
+                .fluidAction()
         }
         .padding()
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                .fill(Color.red.opacity(0.12))
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                        .stroke(Color.red.opacity(0.4), lineWidth: 1)
-                )
-        )
-    }
-
-    // MARK: - Drop Error Card
-
-    private func dropErrorCard(message: String) -> some View {
-        HStack {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundColor(.red)
-
-            Text(message)
-                .font(self.theme.typography.bodySmall)
-
-            Spacer()
-
-            Button("Dismiss") {
-                self.dropErrorMessage = nil
-            }
-            .fluidGlassAction()
-        }
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                .fill(Color.red.opacity(0.12))
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                        .stroke(Color.red.opacity(0.4), lineWidth: 1)
-                )
-        )
+        .background(self.theme.look.surface, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous))
     }
 
     // MARK: - Helper Functions

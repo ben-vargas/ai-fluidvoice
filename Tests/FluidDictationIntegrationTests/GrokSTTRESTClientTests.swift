@@ -115,6 +115,13 @@ final class GrokSTTRESTClientTests: XCTestCase {
         }
     }
 
+    func testDictationTimeoutGrowsOnlyForLongRecordings() {
+        XCTAssertEqual(GrokSTTRESTClient.dictationTimeout(durationSeconds: 5), 60)
+        XCTAssertEqual(GrokSTTRESTClient.dictationTimeout(durationSeconds: 600), 60)
+        XCTAssertEqual(GrokSTTRESTClient.dictationTimeout(durationSeconds: 1800), 180)
+        XCTAssertEqual(GrokSTTRESTClient.dictationTimeout(durationSeconds: 36_000), 600)
+    }
+
     func testMeetingTimeoutFormula() {
         XCTAssertEqual(GrokSTTRESTClient.meetingTimeout(durationSeconds: 10), 50)
         XCTAssertEqual(GrokSTTRESTClient.meetingTimeout(durationSeconds: 300), 600)

@@ -26,6 +26,12 @@ nonisolated enum GrokMeetingBackends {
         return self.backendID(languageCode: languageCode, selectedModel: selectedModel)
     }
 
+    /// Only the selected engine may send a meeting to xAI. A saved backend preference that names Grok
+    /// (from an edited or foreign backup) falls back to the local default.
+    static func savedPreference(_ id: MeetingBackendID) -> MeetingBackendID {
+        id == .grokSTTNemotron || id == .grokSTT ? .productionDefault : id.forNewMeetingAttempt
+    }
+
     /// The canonical pipeline prepares the Nemotron model, and trusts text-overlap echo verdicts,
     /// only for backends it knows diarize with Nemotron.
     static func diarizesWithNemotron(_ id: MeetingBackendID) -> Bool {
@@ -265,13 +271,14 @@ nonisolated struct GrokMeetingASRSession: MeetingParakeetASRSession {
             let shift = Double(offset) / Double(sampleRate)
             let limit = Double(end) / Double(sampleRate)
             if !part.text.isEmpty { texts.append(part.text) }
-            if !part.text.isEmpty, part.words.isEmpty { hasUntimedText = true }
-            for word in part.words {
+            let partWords = GrokSTTRESTTranscript.joiningUntimed(part.words.map { word in
                 // Keep each word inside the audio it came from, and in order.
                 let start = min(max(shift + word.start, shift), limit)
                 let finish = min(max(shift + word.end, start), limit)
-                words.append(ASRWordTiming(text: word.text, start: start, end: finish))
-            }
+                return ASRWordTiming(text: word.text, start: start, end: finish)
+            })
+            if !part.text.isEmpty, partWords.isEmpty { hasUntimedText = true }
+            words.append(contentsOf: partWords)
             offset = end
         }
         // Upstream builds its units from the words alone whenever there are any. If one request

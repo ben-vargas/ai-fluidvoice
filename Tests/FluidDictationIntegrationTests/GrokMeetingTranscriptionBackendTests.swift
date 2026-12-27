@@ -64,6 +64,13 @@ final class GrokMeetingTranscriptionBackendTests: XCTestCase {
         XCTAssertFalse(GrokMeetingTranscriptionBackend.handles(languageCode: "en", selectedModel: .fluidParakeetPro))
     }
 
+    func testASavedBackendPreferenceNeverChoosesGrok() {
+        XCTAssertEqual(GrokMeetingBackends.savedPreference(.grokSTT), .productionDefault)
+        XCTAssertEqual(GrokMeetingBackends.savedPreference(.grokSTTNemotron), .productionDefault)
+        XCTAssertEqual(GrokMeetingBackends.savedPreference(.legacyCompatibility), .productionDefault)
+        XCTAssertEqual(GrokMeetingBackends.savedPreference(MeetingBackendID(rawValue: "other")).rawValue, "other")
+    }
+
     func testPipelineRoutesByMeetingLanguageWhileGrokIsSelected() async {
         let settings = SettingsStore.shared
         let previousModel = settings.selectedSpeechModel
@@ -609,6 +616,52 @@ final class GrokMeetingLiveRecognizerTests: XCTestCase {
         XCTAssertGreaterThan(socket.cancelCount, 0)
     }
 
+    func testAPausedMeetingKeepsTheOpenPhraseAndReconnectsOnResume() async throws {
+        let first = FakeSocket()
+        let second = FakeSocket()
+        let sockets = Sockets([first, second])
+        let clock = Clock()
+        let callbacks = Callbacks()
+        let recognizer = await self.makeRecognizer(sockets, clock: clock, callbacks: callbacks)
+        try await recognizer.prepareModels()
+        try await recognizer.appendAudio(self.audio(samples: 1600))
+        first.emit("before the pause")
+        try await self.pump(recognizer) { callbacks.all == ["partial:before the pause"] }
+
+        clock.advance(GrokMeetingLiveRecognizer.idleCloseSeconds + 1)
+        let closed = await recognizer.closeIfIdle()
+        XCTAssertTrue(closed)
+        XCTAssertGreaterThan(first.cancelCount, 0)
+
+        clock.advance(600)
+        try await recognizer.appendAudio(self.audio(samples: 1600))
+        try await self.pump(recognizer) { callbacks.ends == ["end:before the pause"] }
+        await recognizer.reset()
+        await self.wait { second.sentFrames.count == 1 }
+        XCTAssertEqual(sockets.count, 2)
+        second.emit("After it.", final: true)
+        try await self.pump(recognizer) { callbacks.ends == ["end:before the pause", "end:After it."] }
+    }
+
+    func testThePauseGateSendsAShortTailOfSilenceThenNothing() {
+        let clock = Clock()
+        let gate = GrokMeetingPauseGate(uptime: { clock.now() })
+        gate.setPaused(true)
+        clock.advance(60)
+        XCTAssertTrue(gate.admitsAudio, "Local captions are left as upstream has them")
+
+        gate.setPaused(false)
+        gate.isEnabled = true
+        gate.setPaused(true)
+        clock.advance(GrokMeetingPauseGate.tailSeconds - 0.5)
+        XCTAssertTrue(gate.admitsAudio, "xAI needs silence to end the phrase in progress")
+        gate.setPaused(true)
+        clock.advance(1)
+        XCTAssertFalse(gate.admitsAudio, "Pausing twice doesn't start the tail again")
+        gate.setPaused(false)
+        XCTAssertTrue(gate.admitsAudio)
+    }
+
     func testFinishReturnsWhatArrivedAndStartsOver() async throws {
         let socket = FakeSocket()
         let callbacks = Callbacks()
@@ -622,6 +675,65 @@ final class GrokMeetingLiveRecognizerTests: XCTestCase {
         let text = try await recognizer.finish()
         XCTAssertEqual(text, "a very long phrase")
         XCTAssertGreaterThan(socket.cancelCount, 0)
+    }
+
+    /// The echo filter compares caption times, so a phrase from before a pause must not be dated after it.
+    func testAPhraseLeftOpenByAPauseKeepsItsOwnTime() async throws {
+        try await self.checkPhraseLeftOpen(gapSeconds: 600) { recognizer, clock, _ in
+            clock.advance(GrokMeetingLiveRecognizer.idleCloseSeconds + 1)
+            _ = await recognizer.closeIfIdle()
+        }
+    }
+
+    /// Resumed before the idle close, with a socket that died without ending the phrase.
+    func testAPhraseLeftOpenByAShortPauseKeepsItsOwnTime() async throws {
+        // Only audio withheld after the tail is missing, so a 3.5 s pause is a half-second gap.
+        for gap in [0.5, 3] {
+            try await self.checkPhraseLeftOpen(gapSeconds: gap) { _, _, socket in socket.fail(.offline) }
+        }
+    }
+
+    private func checkPhraseLeftOpen(
+        gapSeconds: Double,
+        whilePaused: (GrokMeetingLiveRecognizer, Clock, FakeSocket) async -> Void
+    ) async throws {
+        let socket = FakeSocket()
+        let clock = Clock()
+        let recognizer = await self.makeRecognizer(Sockets([socket]), clock: clock, callbacks: Callbacks())
+        try await recognizer.prepareModels()
+        let engine = MeetingLiveTrackEngine(kind: .applicationAudio, recognizer: recognizer)
+        let ends = OSAllocatedUnfairLock(initialState: [String: Double]())
+        let partials = OSAllocatedUnfairLock(initialState: 0)
+        await engine.configure(
+            onPartial: { _, _, _, _, _ in partials.withLock { $0 += 1 } },
+            onUtterance: { _, _, text, _, end in ends.withLock { $0[text] = end.seconds } },
+            onDegraded: { _, reason in XCTFail("Unexpected degradation: \(reason)") },
+            onReady: { _ in }
+        )
+        await engine.diagnosticInstallCallbacks()
+        func feed(at seconds: Double) async {
+            await engine.diagnosticConsume(MeetingLiveSampleCopy.Sample(
+                buffer: self.audio(samples: 1600),
+                pts: CMTime(seconds: seconds, preferredTimescale: 1000),
+                duration: CMTime(value: 100, timescale: 1000)
+            ))
+        }
+
+        socket.emit("see you after lunch")
+        var fed = 0
+        while partials.withLock({ $0 }) == 0, fed < 400 {
+            await feed(at: Double(fed) * 0.1)
+            fed += 1
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let pausedAt = Double(fed) * 0.1
+        await whilePaused(recognizer, clock, socket)
+        await feed(at: pausedAt + gapSeconds)
+
+        let end = try XCTUnwrap(ends.withLock { $0["see you after lunch"] })
+        XCTAssertEqual(end, pausedAt, accuracy: 0.01)
+        XCTAssertGreaterThan(socket.cancelCount, 0, "A late final must not repeat the phrase")
+        await engine.stop()
     }
 
     @MainActor
@@ -983,9 +1095,9 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
 
         XCTAssertEqual(uploads.all.map(\.sampleCount), [80_000, 48_000])
         XCTAssertEqual(output.result.text, "part1 part2")
-        XCTAssertEqual(output.words.map(\.text), ["w1", "late1", "w2", "late2"])
-        XCTAssertEqual(output.words.map(\.start), [1, 4.5, 6, 8])
-        XCTAssertEqual(output.words.map(\.end), [2, 5, 7, 8])
+        XCTAssertEqual(output.words.map(\.text), ["w1", "late1", "w2 late2"])
+        XCTAssertEqual(output.words.map(\.start), [1, 4.5, 6])
+        XCTAssertEqual(output.words.map(\.end), [2, 5, 7])
     }
 
     func testSessionGivesUpTimingsWhenAnyRequestCameBackUntimedSoNoTextIsLost() async throws {
@@ -1083,7 +1195,7 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
         XCTAssertEqual(failures.first, .offline)
     }
 
-    func testRESTClientReadsWordTimingsAndDropsUnusableOnes() async throws {
+    func testRESTClientReadsWordTimingsAndLosesNoWordWithoutOne() async throws {
         let http = FakeGrokSTTHTTPClient()
         http.enqueue(status: 200, json: [
             "text": "The balance is $167.",
@@ -1105,7 +1217,7 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
             timeout: 30
         )
         XCTAssertEqual(transcript.text, "The balance is $167.")
-        XCTAssertEqual(transcript.words.map(\.text), ["The", "balance", "$167."])
+        XCTAssertEqual(transcript.words.map(\.text), ["The", "balance backwards untimed", "$167."])
         XCTAssertEqual(transcript.words.map(\.start), [0.24, 0.48, 1.12])
 
         // A transcript without a `words` array is still a transcript.

@@ -16,8 +16,8 @@ final class GrokSTTDictationControllerTests: XCTestCase {
         await self.waitUntilStarted(session)
 
         session.transcript = "hello"
-        let text = await controller.preview(self.samples(3_500), generation: 1, configuration: self.configuration)
-        XCTAssertEqual(text, "hello")
+        let preview = await controller.preview(self.samples(3_500), generation: 1, configuration: self.configuration)
+        XCTAssertEqual(preview.text, "hello")
         XCTAssertEqual(session.appendedByteCounts, [3_200, 3_200])
 
         _ = await controller.preview(self.samples(4_900), generation: 1, configuration: self.configuration)
@@ -41,6 +41,24 @@ final class GrokSTTDictationControllerTests: XCTestCase {
         session.queuedAudioFrameCount = 0
         _ = await controller.preview(self.samples(16_000), generation: 1, configuration: self.configuration)
         XCTAssertEqual(session.appendedByteCounts.count, 10)
+    }
+
+    func testPreviewReportsHowMuchOfTheRecordingItsTextCovers() async throws {
+        let factory = FakeDictationSessionFactory()
+        let controller = factory.makeController()
+        _ = await controller.preview([], generation: 1, configuration: self.configuration)
+        let session = try XCTUnwrap(factory.sessions.first)
+        await self.waitUntilStarted(session)
+
+        session.transcript = "send"
+        session.heardThrough = 0.5
+        let behind = await controller.preview(self.samples(16_000), generation: 1, configuration: self.configuration)
+        XCTAssertEqual(behind, GrokSTTDictationController.Preview(text: "send", coveredSamples: 8_000))
+
+        // The server can't have heard audio that hasn't been sent.
+        session.heardThrough = 1e300
+        let capped = await controller.preview(self.samples(16_500), generation: 1, configuration: self.configuration)
+        XCTAssertEqual(capped.coveredSamples, 16_000)
     }
 
     func testFinishSendsRemainderIncludingPartialFrame() async throws {
@@ -179,6 +197,62 @@ final class GrokSTTDictationControllerTests: XCTestCase {
     }
 }
 
+// MARK: - Spoken Send timing
+
+final class StreamingPreviewCaptureClockTests: XCTestCase {
+    func testASampleIsDatedFromWhenItWasCaptured() {
+        var clock = StreamingPreviewCaptureClock()
+        clock.note(samples: 16_000, at: 101)
+        clock.note(samples: 32_000, at: 102)
+        XCTAssertEqual(clock.captureTime(ofSample: 8_000), 100.5, accuracy: 0.001)
+        XCTAssertEqual(clock.captureTime(ofSample: 24_000), 101.5, accuracy: 0.001)
+        XCTAssertEqual(clock.captureTime(ofSample: 32_000), 102, accuracy: 0.001)
+        XCTAssertEqual(clock.captureTime(ofSample: 99_000), 102, accuracy: 0.001, "Never later than the audio in hand")
+    }
+
+    func testAGapInCaptureNeverDatesASampleTooLate() {
+        var clock = StreamingPreviewCaptureClock()
+        clock.note(samples: 16_000, at: 101)
+        clock.note(samples: 16_000, at: 105)
+        // Muted for ten seconds in between.
+        clock.note(samples: 32_000, at: 112)
+        XCTAssertEqual(clock.captureTime(ofSample: 24_000), 101.5, accuracy: 0.001)
+    }
+
+    func testANewRecordingStartsOver() {
+        var clock = StreamingPreviewCaptureClock()
+        clock.note(samples: 160_000, at: 100)
+        clock.reset()
+        clock.note(samples: 16_000, at: 201)
+        XCTAssertEqual(clock.captureTime(ofSample: 16_000), 201, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testTheGateWaitsUntilTrailingTextCoversTheLastVoice() {
+        var clock = StreamingPreviewCaptureClock()
+        let gate = SpokenSendQuietGate()
+        gate.restart(at: 100)
+        for step in 0..<20 { gate.observe(0.05, at: 100 + Double(step) * 0.05) }
+        gate.observe(0.9, at: 102)
+        XCTAssertEqual(gate.lastVoiceAt, 102)
+
+        clock.note(samples: 32_000, at: 102)
+        clock.note(samples: 48_000, at: 103)
+        gate.notePreview(capturedAt: clock.captureTime(ofSample: 24_000))
+        XCTAssertFalse(gate.recognitionCaughtUp, "Polled at 103, but the text stops at 101.5")
+        gate.notePreview(capturedAt: clock.captureTime(ofSample: 36_000))
+        XCTAssertTrue(gate.recognitionCaughtUp)
+
+        // "Send it tomorrow" revised to "send it": the shorter text no longer covers the last voice.
+        gate.notePreview(capturedAt: clock.captureTime(ofSample: 24_000))
+        XCTAssertFalse(gate.recognitionCaughtUp)
+        // Nothing published before this recording counts.
+        gate.restart(at: 200)
+        gate.notePreview(capturedAt: 103)
+        XCTAssertEqual(gate.lastPreviewCapturedAt, 200)
+    }
+}
+
 // MARK: - Test doubles
 
 private final class FakeDictationSessionFactory: @unchecked Sendable {
@@ -219,6 +293,7 @@ private final class FakeDictationSession: StreamingTranscriptionSession, @unchec
     private let startDelayNanoseconds: UInt64
 
     private var _transcript = ""
+    private var _heardThrough: Double = 0
     private var _appended: [Int] = []
     private var _handoff: [Float] = []
     private var _didStart = false
@@ -238,6 +313,15 @@ private final class FakeDictationSession: StreamingTranscriptionSession, @unchec
     var transcript: String {
         get { self.lock.withLock { self._transcript } }
         set { self.lock.withLock { self._transcript = newValue } }
+    }
+
+    var heardThrough: Double {
+        get { self.lock.withLock { self._heardThrough } }
+        set { self.lock.withLock { self._heardThrough = newValue } }
+    }
+
+    var livePreview: GrokSTTLivePreview {
+        self.lock.withLock { GrokSTTLivePreview(text: self._transcript, heardThrough: self._heardThrough) }
     }
 
     var appendedByteCounts: [Int] { self.lock.withLock { self._appended } }
