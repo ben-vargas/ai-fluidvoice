@@ -10,6 +10,7 @@ nonisolated enum GrokSTTSettingsCopy {
 
     static let cardDescription =
         "Live cloud dictation from xAI. Dictation, file and meeting audio is sent to xAI (api.x.ai/v1/stt), " +
+        "or to Cursor if that is how the grok CLI signed you in, " +
         "so this is opt-in and not local-first."
 
     static let meetingLanguageFallback =
@@ -27,6 +28,16 @@ nonisolated enum GrokSTTSettingsCopy {
     static let cliSessionExperimental =
         "Uses your signed-in Grok CLI session (~/.grok/auth.json), read-only. xAI does not document this token for " +
         "speech-to-text, so it may stop working. FluidVoice never writes that file."
+
+    static let cursorSession =
+        "The grok CLI signed you in through Cursor, so dictation and file audio is sent to Cursor (api2.cursor.sh) " +
+        "instead of xAI. Meetings are transcribed on this Mac, and Custom Dictionary words aren't sent as hints."
+
+    @MainActor
+    static var fileUpload: String {
+        "Grok will send the audio to \(GrokSTTSavedSignIn.usesCursor ? "Cursor" : "xAI") for transcription. " +
+            "Speaker labeling runs on this Mac."
+    }
 
     static let dictionaryTraining =
         "Grok can't learn from recordings. It uses your saved words as hints, so type the wrong versions here, or " +

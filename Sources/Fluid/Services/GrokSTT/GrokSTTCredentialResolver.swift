@@ -64,6 +64,11 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         }
     }
 
+    var usesCursorSession: Bool {
+        guard self.dependencies.authMode() == .grokCLISession else { return false }
+        return self.dependencies.authStore.preferredEntry()?.service.isCursor == true
+    }
+
     func resolveCredential() async throws -> GrokSTTCredential {
         let credential: GrokSTTCredential
         switch self.dependencies.authMode() {
@@ -72,7 +77,7 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         case .grokCLISession:
             credential = try await self.resolveCLISession(allowRefresh: true)
         }
-        GrokSTTLog.info("credentialSource=\(credential.source.rawValue)")
+        GrokSTTLog.info("credentialSource=\(credential.source.rawValue) service=\(credential.service.isCursor ? "cursor" : "xai")")
         return credential
     }
 

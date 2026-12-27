@@ -24,7 +24,8 @@ final nonisolated class GrokSTTURLSessionHTTPClient: GrokSTTHTTPPerforming, @unc
     }
 }
 
-/// REST `POST https://api.x.ai/v1/stt` for empty-socket retry and meeting/file audio.
+/// REST `POST https://api.x.ai/v1/stt` for empty-socket retry and meeting/file audio. With a Cursor
+/// sign-in the same calls go to Cursor's `TranscribeAudio` instead.
 final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
     // swiftlint:disable:next force_unwrapping
     static let endpoint = URL(string: "https://api.x.ai/v1/stt")!
@@ -227,6 +228,15 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
         var didRetryUnauthorized = false
         while true {
             do {
+                if case let .cursor(origin) = current.service {
+                    return try await self.sendToCursor(
+                        file: file,
+                        origin: origin,
+                        languageCode: languageCode,
+                        credential: current,
+                        timeout: timeout
+                    )
+                }
                 return try await self.sendMultipart(
                     file: file,
                     filename: filename,
@@ -254,15 +264,67 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
         keyterms: [String],
         timeout: TimeInterval
     ) async throws -> GrokSTTRESTTranscript {
-        try await self.sendFileWithUnauthorizedRetry(
+        let credential = try await self.resolver.resolveCredential()
+        guard !credential.service.isCursor else { throw GrokSTTError.needsXAISignIn }
+        return try await self.sendFileWithUnauthorizedRetry(
             file: file,
             filename: "meeting.wav",
             mimeType: "audio/wav",
             languageCode: languageCode,
             keyterms: keyterms,
-            credential: nil,
+            credential: credential,
             timeout: timeout
         )
+    }
+
+    /// Only the app's own 16 kHz WAVs: `GrokSTTProvider` decodes every other file first.
+    private func sendToCursor(
+        file: Data,
+        origin: URL,
+        languageCode: String?,
+        credential: GrokSTTCredential,
+        timeout: TimeInterval
+    ) async throws -> GrokSTTRESTTranscript {
+        guard let pcm = GrokSTTAudioConverter.pcm16(fromWAV: file) else { throw GrokSTTError.unsupportedFile }
+        var parts: [String] = []
+        for clip in GrokCursorTranscription.clips(ofPCM: pcm) {
+            let request = GrokCursorTranscription.request(
+                wav: GrokSTTAudioConverter.wav(fromPCM16: clip),
+                languageCode: languageCode,
+                bearer: credential.bearer,
+                origin: origin,
+                timeout: timeout
+            )
+            let (data, status) = try await self.perform(request)
+            guard let text = GrokCursorTranscription.text(fromResponse: data) else {
+                throw GrokSTTError.server(status: status, message: "unexpected response")
+            }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { parts.append(trimmed) }
+        }
+        guard !parts.isEmpty else { throw GrokSTTError.emptyTranscript }
+        return GrokSTTRESTTranscript(text: parts.joined(separator: " "), words: [])
+    }
+
+    /// Sends a request and returns the body of a 200. Every other status throws.
+    private func perform(_ request: URLRequest) async throws -> (Data, Int) {
+        GrokSTTLog.debug(GrokSTTLog.describeRequest(request))
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await self.http.data(for: request)
+        } catch {
+            throw GrokSTTTransportErrorMapper.map(error)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw GrokSTTError.offline
+        }
+        GrokSTTLog.info("rest status=\(http.statusCode)")
+        if http.statusCode != 200 {
+            let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+            throw GrokSTTError.fromHTTPResponse(http.statusCode, body: data, retryAfter: retryAfter)
+        }
+        return (data, http.statusCode)
     }
 
     static func fileSizeBytes(at fileURL: URL) -> Int64 {
@@ -322,30 +384,13 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
         request.setValue("\(body.count)", forHTTPHeaderField: "Content-Length")
         request.httpBody = body
         request.timeoutInterval = timeout
-        GrokSTTLog.debug(GrokSTTLog.describeRequest(request))
-
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await self.http.data(for: request)
-        } catch {
-            throw GrokSTTTransportErrorMapper.map(error)
-        }
-
-        guard let http = response as? HTTPURLResponse else {
-            throw GrokSTTError.offline
-        }
-        GrokSTTLog.info("rest status=\(http.statusCode)")
-        if http.statusCode != 200 {
-            let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
-            throw GrokSTTError.fromHTTPStatus(http.statusCode, retryAfter: retryAfter)
-        }
+        let (data, status) = try await self.perform(request)
 
         let decoded: GrokSTTRESTTranscriptResponse
         do {
             decoded = try JSONDecoder().decode(GrokSTTRESTTranscriptResponse.self, from: data)
         } catch {
-            throw GrokSTTError.server(status: http.statusCode, message: "unexpected response")
+            throw GrokSTTError.server(status: status, message: "unexpected response")
         }
         let text = decoded.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if text.isEmpty {

@@ -74,6 +74,9 @@ struct GrokSTTCredentialsPanel: View {
                         .help("Read your sign-in status again after running grok in Terminal.")
                 }
                 self.note(GrokSTTSettingsCopy.cliSessionExperimental)
+                if case .available(_, _, viaCursor: true) = self.cliStatus {
+                    self.note(GrokSTTSettingsCopy.cursorSession)
+                }
                 TextField("grok CLI path (optional, for session refresh)", text: self.$draft.cliPath)
                     .textFieldStyle(.roundedBorder)
                     .font(self.theme.typography.bodySmall)
@@ -95,7 +98,7 @@ struct GrokSTTCredentialsPanel: View {
     }
 
     private var cliStatusIsReady: Bool {
-        if case .available(_, expired: false) = self.cliStatus { return true }
+        if case .available(_, expired: false, _) = self.cliStatus { return true }
         return false
     }
 
@@ -107,11 +110,11 @@ struct GrokSTTCredentialsPanel: View {
             return "Couldn't read your Grok CLI session file."
         case .empty:
             return "Your Grok CLI session file has no usable sign-in."
-        case let .available(email, expired):
+        case let .available(email, expired, viaCursor):
             let account = email.map { " for \($0)" } ?? ""
             return expired
                 ? "Session found\(account), but it has expired. FluidVoice will try to refresh it with the grok CLI."
-                : "Session found\(account)."
+                : "Session found\(account)" + (viaCursor ? ", signed in through Cursor." : ".")
         }
     }
 

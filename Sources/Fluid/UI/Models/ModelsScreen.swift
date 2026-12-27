@@ -349,7 +349,7 @@ struct ModelsScreen: View {
         if self.speech.isPreparingSelectedModel { return "Preparing…" }
         if self.settings.selectedSpeechModel == .grokSTT {
             if self.settings.grokSTTAuthMode == .grokCLISession, let status = self.cliStatus {
-                if case .available(_, expired: true) = status { return "CLI session expired · will try to refresh" }
+                if case .available(_, expired: true, _) = status { return "CLI session expired · will try to refresh" }
                 return status.canAttemptSignIn ? nil : "Sign-in required"
             }
             if !GrokSTTCredentialsPanel.canActivate(.grokSTT) { return "Sign-in required" }

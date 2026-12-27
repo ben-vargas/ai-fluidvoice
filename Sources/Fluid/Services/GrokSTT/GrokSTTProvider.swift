@@ -2,6 +2,7 @@ import Foundation
 
 /// Cloud speech-to-text through xAI. Dictation streams over the `/v1/stt` WebSocket;
 /// files, meetings, the local API and the empty-socket fallback use the REST endpoint.
+/// A Grok CLI session that came from Cursor uses Cursor's clip endpoint for all but meetings.
 final class GrokSTTProvider: LiveSessionTranscriptionProvider {
     let name = "Grok Speech (xAI)"
     let isAvailable = true
@@ -24,7 +25,19 @@ final class GrokSTTProvider: LiveSessionTranscriptionProvider {
         self.restClient = restClient
         self.dictation = GrokSTTDictationController(
             makeSession: { configuration in
-                GrokSTTWebSocketSession(configuration: configuration, resolver: resolver, transport: transport)
+                if resolver.usesCursorSession {
+                    return GrokCursorPreviewSession(resolver: resolver) { pcm, credential in
+                        try await restClient.transcribeWAV(
+                            GrokSTTAudioConverter.wav(fromPCM16: pcm),
+                            filename: "preview.wav",
+                            languageCode: configuration.languageCode,
+                            keyterms: configuration.keyterms,
+                            credential: credential,
+                            timeout: 20
+                        )
+                    }
+                }
+                return GrokSTTWebSocketSession(configuration: configuration, resolver: resolver, transport: transport)
             },
             transcribeREST: { samples, configuration in
                 try await restClient.transcribePCM(
@@ -117,7 +130,7 @@ final class GrokSTTProvider: LiveSessionTranscriptionProvider {
 
     func transcribeFile(at fileURL: URL) async throws -> ASRTranscriptionResult {
         let configuration = Self.currentConfiguration()
-        guard GrokSTTRESTClient.acceptsNativeUpload(fileURL) else {
+        guard GrokSTTRESTClient.acceptsNativeUpload(fileURL), !self.resolver.usesCursorSession else {
             return try await self.transcribeDecodedFile(at: fileURL, configuration: configuration)
         }
         do {

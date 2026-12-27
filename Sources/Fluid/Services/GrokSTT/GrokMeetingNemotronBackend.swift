@@ -22,7 +22,7 @@ nonisolated enum GrokMeetingBackends {
 
     /// The pipeline's question: the backend for the saved voice engine, where that may be followed.
     static func backendIDForSavedEngine(languageCode: String, selectedModel: SettingsStore.SpeechModel) -> MeetingBackendID? {
-        guard GrokSTTSavedEngine.isFollowed else { return nil }
+        guard GrokSTTSavedEngine.isFollowed, !GrokSTTSavedSignIn.usesCursor else { return nil }
         return self.backendID(languageCode: languageCode, selectedModel: selectedModel)
     }
 

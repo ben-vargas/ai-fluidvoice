@@ -247,7 +247,7 @@ extension GrokSTTError {
             return true
         case .noCredentialConfigured, .grokCLINotFound, .grokStoreUnreadable, .grokStoreParseFailed, .forbidden,
              .emptyTranscript, .cancelled, .invalidAudio, .fileTooLarge, .unsupportedFile,
-             .dictionaryTrainingUnsupported, .videoUploadForbidden:
+             .dictionaryTrainingUnsupported, .videoUploadForbidden, .needsXAISignIn:
             return false
         }
     }
