@@ -59,6 +59,46 @@ nonisolated enum GrokMeetingCaptions {
     #endif
 }
 
+/// Stops caption audio while a Grok meeting is paused. Capture replaces paused audio with silence,
+/// which costs nothing locally but would be streamed to xAI, and billed, for the whole pause.
+///
+/// The first few seconds of silence still go out, so xAI ends the phrase that was being spoken. The
+/// recognizer then sees no audio, closes its socket, and reconnects when audio comes back.
+final nonisolated class GrokMeetingPauseGate: Sendable {
+    static let tailSeconds: Double = 3
+
+    private struct State {
+        var isEnabled = false
+        var pausedAt: Double?
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let uptime: @Sendable () -> Double
+
+    init(uptime: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }) {
+        self.uptime = uptime
+    }
+
+    /// Off for local captions, which upstream feeds the silence.
+    var isEnabled: Bool {
+        get { self.state.withLock { $0.isEnabled } }
+        set { self.state.withLock { $0.isEnabled = newValue } }
+    }
+
+    func setPaused(_ paused: Bool) {
+        let now = self.uptime()
+        self.state.withLock { $0.pausedAt = paused ? ($0.pausedAt ?? now) : nil }
+    }
+
+    var admitsAudio: Bool {
+        let now = self.uptime()
+        return self.state.withLock { state in
+            guard state.isEnabled, let pausedAt = state.pausedAt else { return true }
+            return now - pausedAt < Self.tailSeconds
+        }
+    }
+}
+
 #if arch(arm64)
 /// Live meeting captions from xAI's streaming endpoint, one instance per audio track.
 ///
@@ -397,11 +437,12 @@ actor GrokMeetingLiveRecognizer: MeetingLiveRecognizer {
     }
 
     /// Closes the socket once the engine has stopped feeding audio. Returns whether it closed.
-    /// The engine has no "meeting ended" call for a recognizer; this is how the socket ends.
+    /// The engine has no "meeting ended" call for a recognizer; this is how the socket ends. A paused
+    /// meeting also gets here and may resume, so text the engine hasn't taken yet is kept and closed.
     func closeIfIdle() -> Bool {
         guard self.uptime() - self.lastAppendUptime >= Self.idleCloseSeconds else { return false }
         self.idleTask = nil
-        self.discardUtteranceState()
+        if self.engineHasOpenUtterance || !self.events.isEmpty { self.enqueue(.utteranceEnd(nil)) }
         self.dropSocket()
         self.unsent.removeAll()
         return true

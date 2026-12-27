@@ -349,8 +349,6 @@ private struct GrokSTTFailureState {
 
 private struct GrokSTTFailureView: View {
     let state: GrokSTTFailureState
-    @State private var isPrimaryHovered = false
-    @State private var isDismissHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -380,8 +378,7 @@ private struct GrokSTTFailureView: View {
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Button("Dismiss", action: self.state.onDismiss)
-                    .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isDismissHovered))
-                    .onHover { self.isDismissHovered = $0 }
+                    .fluidAction()
                 if self.isRecovered {
                     Button(action: self.state.onCopy) {
                         HStack(spacing: 5) {
@@ -390,8 +387,7 @@ private struct GrokSTTFailureView: View {
                             Text("Copy")
                         }
                     }
-                    .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isPrimaryHovered))
-                    .onHover { self.isPrimaryHovered = $0 }
+                    .fluidAction()
                 } else if self.state.canRetry {
                     Button(action: self.state.onRetry) {
                         HStack(spacing: 5) {
@@ -404,8 +400,7 @@ private struct GrokSTTFailureView: View {
                             Text(self.state.isRetrying ? "Retrying…" : "Retry")
                         }
                     }
-                    .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isPrimaryHovered))
-                    .onHover { self.isPrimaryHovered = $0 }
+                    .fluidAction()
                     .disabled(self.state.isRetrying)
                 }
             }

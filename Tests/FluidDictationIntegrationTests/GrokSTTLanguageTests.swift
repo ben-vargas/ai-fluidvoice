@@ -26,6 +26,14 @@ final class GrokSTTLanguageTests: XCTestCase {
         }
     }
 
+    func testAddingAWordSkipsRecordingOnlyForACloudEngine() {
+        XCTAssertEqual(DictionaryWordWizardStep.recording.available(with: .grokSTT), .manual)
+        XCTAssertEqual(DictionaryWordWizardStep.recording.available(with: .parakeetTDT), .recording)
+        for step in [DictionaryWordWizardStep.spelling, .review, .saved, .manual] {
+            XCTAssertEqual(step.available(with: .grokSTT), step)
+        }
+    }
+
     @MainActor
     func testBackupCarriesSavedGrokSettingsAndRestoreSkipsWhatItCannotUse() {
         let defaults = UserDefaults.standard

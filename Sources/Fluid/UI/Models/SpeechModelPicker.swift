@@ -195,7 +195,7 @@ struct SpeechModelPicker<Back: View>: View {
         }
         FluidFactRow(label: "Words while you talk", value: model.supportsStreaming ? "Yes" : "No, they appear when you stop")
         if model == .grokSTT, let draft = Binding(self.$grokDraft) {
-            GrokSTTCredentialsPanel(settings: self.settings, theme: self.theme, draft: draft) { status in
+            GrokSTTCredentialsPanel(theme: self.theme, draft: draft) { status in
                 self.grokCLIStatus = status
             }
             .disabled(self.viewModel.areSpeechModelActionsBlocked)

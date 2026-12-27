@@ -75,8 +75,10 @@ final class GrokSTTProvider: LiveSessionTranscriptionProvider {
 
     func transcribeStreaming(_ samples: [Float]) async throws -> ASRTranscriptionResult {
         guard let live = self.liveRecording else { return ASRTranscriptionResult(text: "") }
-        let text = await self.dictation.preview(samples, generation: live.generation, configuration: live.configuration)
-        return ASRTranscriptionResult(text: text)
+        let preview = await self.dictation.preview(samples, generation: live.generation, configuration: live.configuration)
+        var result = ASRTranscriptionResult(text: preview.text)
+        result.previewCoveredSamples = preview.coveredSamples
+        return result
     }
 
     func transcribeFinal(_ samples: [Float]) async throws -> ASRTranscriptionResult {

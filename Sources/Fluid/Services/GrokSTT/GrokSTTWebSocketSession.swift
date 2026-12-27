@@ -6,6 +6,8 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
     static let endpoint = URL(string: "wss://api.x.ai/v1/stt")!
     static let createdBudget: TimeInterval = 20
     static let doneTimeout: TimeInterval = 3
+    /// xAI's default `endpointing`: the silence it hears before it ends an utterance.
+    static let endpointingSilence: TimeInterval = 0.4
 
     enum State: String {
         case idle
@@ -31,6 +33,7 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
     private let lock = NSLock()
 
     private var assembler = GrokSTTTranscriptAssembler()
+    private var heardThroughSeconds: Double = 0
     private var state: State = .idle
     private var stickyError: GrokSTTError?
     private var handoffSamples: [Float] = []
@@ -69,6 +72,10 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
 
     var transcript: String {
         self.lock.withLock { self.assembler.transcript }
+    }
+
+    var heardThrough: Double {
+        self.lock.withLock { self.heardThroughSeconds }
     }
 
     var transportError: GrokSTTError? {
@@ -446,7 +453,8 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
             self.recordPartial(
                 start: event.start ?? 0,
                 text: event.text ?? "",
-                isUtteranceFinal: event.isFinal == true && event.speechFinal == true
+                isUtteranceFinal: event.isFinal == true && event.speechFinal == true,
+                timing: try? JSONDecoder().decode(GrokSTTEventTiming.self, from: data)
             )
         case "transcript.done":
             self.recordDone(text: event.text ?? "")
@@ -478,7 +486,7 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
         waiters.forEach { $0.resume() }
     }
 
-    private func recordPartial(start: Double, text: String, isUtteranceFinal: Bool) {
+    private func recordPartial(start: Double, text: String, isUtteranceFinal: Bool, timing: GrokSTTEventTiming?) {
         let snapshot: String
         let firstByteMs: Int?
         self.lock.lock()
@@ -490,6 +498,8 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
         }
         firstByteMs = firstByte
         self.assembler.record(start: start, text: text, isUtteranceFinal: isUtteranceFinal)
+        let heard = timing?.heardThrough(isUtteranceFinal: isUtteranceFinal) ?? 0
+        self.heardThroughSeconds = max(self.heardThroughSeconds, heard)
         snapshot = self.assembler.transcript
         self.lock.unlock()
         if let firstByteMs {
@@ -950,5 +960,41 @@ private nonisolated struct GrokSTTServerEvent: Decodable {
         case isFinal = "is_final"
         case speechFinal = "speech_final"
         case message
+    }
+}
+
+/// Where a `transcript.partial` sits in the audio. Decoded apart from the event, so a timing field
+/// xAI changes or drops can cost only the timing, never the text.
+private nonisolated struct GrokSTTEventTiming: Decodable {
+    private struct Word: Decodable {
+        let end: Double?
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case start
+        case duration
+        case words
+    }
+
+    private let start: Double
+    private let duration: Double?
+    private let lastWordEnd: Double?
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.start = try values.decodeIfPresent(Double.self, forKey: .start) ?? 0
+        self.duration = try values.decodeIfPresent(Double.self, forKey: .duration)
+        self.lastWordEnd = try values.decodeIfPresent([Word].self, forKey: .words)?.compactMap(\.end).max()
+    }
+
+    /// The point in the audio up to which this event proves xAI has listened, or `nil` if unknown.
+    func heardThrough(isUtteranceFinal: Bool) -> Double? {
+        guard let duration, duration.isFinite, duration >= 0 else { return nil }
+        let end = self.start + duration
+        // An utterance ends only after a stretch of silence, which `duration` may leave out.
+        guard isUtteranceFinal, let lastWord = self.lastWordEnd else { return end }
+        // Word times count from the start of the stream, or of the utterance if they are too early for that.
+        let lastWordEnd = lastWord < self.start ? self.start + lastWord : lastWord
+        return max(end, lastWordEnd + GrokSTTWebSocketSession.endpointingSilence)
     }
 }

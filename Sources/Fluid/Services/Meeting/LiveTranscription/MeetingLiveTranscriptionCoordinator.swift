@@ -39,6 +39,7 @@ final nonisolated class MeetingLiveTranscriptionCoordinator: @unchecked Sendable
     /// nil (fail-safe) keeps the echo filter ON; guarded by `stateLock` on both sides.
     private var microphoneCaptureMethod: MeetingAudioTrackCaptureMethod?
     private let originBox = MeetingLiveOriginBox()
+    private let grokPauseGate = GrokMeetingPauseGate()
     private let onUpdate: @Sendable (MeetingLiveTranscriptSnapshot) -> Void
 
     #if arch(arm64)
@@ -83,8 +84,13 @@ final nonisolated class MeetingLiveTranscriptionCoordinator: @unchecked Sendable
         )
     }
 
+    func setPaused(_ paused: Bool) {
+        self.grokPauseGate.setPaused(paused)
+    }
+
     func start(mode: MeetingCaptureMode, languageCode: String = "en") {
         let useGrok = GrokMeetingCaptions.areSelected(languageCode: languageCode)
+        self.grokPauseGate.isEnabled = useGrok
         guard languageCode == "en" || useGrok else {
             self.publish { $0.settingAvailability(.unavailable(reason: "Live captions support English only. Your transcript will be generated after recording.")) }
             return
@@ -125,6 +131,7 @@ final nonisolated class MeetingLiveTranscriptionCoordinator: @unchecked Sendable
         guard pts.isNumeric else { return }
         // Keep the shared capture clock even when this track has no caption engine.
         self.originBox.establish(pts)
+        guard self.grokPauseGate.admitsAudio else { return }
         guard self.stateLock.withLock({ kind == .microphone ? self.microphoneEngine != nil : self.applicationEngine != nil }) else { return }
         guard let sample = MeetingLiveSampleCopy.copy(sampleBuffer) else {
             self.recordProbe("live-sample-copy-failed", kind: kind, pts: pts.seconds)

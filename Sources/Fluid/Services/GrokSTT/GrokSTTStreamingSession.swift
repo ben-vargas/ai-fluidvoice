@@ -21,6 +21,10 @@ nonisolated protocol StreamingTranscriptionSession: AnyObject, Sendable {
     /// Thread-safe snapshot (session queue lock).
     var transcript: String { get }
 
+    /// Seconds of sent audio, from the start, that the server has accounted for in `transcript`.
+    /// The text trails the audio, so this is how a caller knows which speech it can't show yet.
+    var heardThrough: Double { get }
+
     /// Sticky transport error for the pump (`Task<Void, Never>` cannot throw).
     var transportError: GrokSTTError? { get }
 

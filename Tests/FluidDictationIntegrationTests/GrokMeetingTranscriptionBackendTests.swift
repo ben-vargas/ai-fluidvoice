@@ -609,6 +609,52 @@ final class GrokMeetingLiveRecognizerTests: XCTestCase {
         XCTAssertGreaterThan(socket.cancelCount, 0)
     }
 
+    func testAPausedMeetingKeepsTheOpenPhraseAndReconnectsOnResume() async throws {
+        let first = FakeSocket()
+        let second = FakeSocket()
+        let sockets = Sockets([first, second])
+        let clock = Clock()
+        let callbacks = Callbacks()
+        let recognizer = await self.makeRecognizer(sockets, clock: clock, callbacks: callbacks)
+        try await recognizer.prepareModels()
+        try await recognizer.appendAudio(self.audio(samples: 1600))
+        first.emit("before the pause")
+        try await self.pump(recognizer) { callbacks.all == ["partial:before the pause"] }
+
+        clock.advance(GrokMeetingLiveRecognizer.idleCloseSeconds + 1)
+        let closed = await recognizer.closeIfIdle()
+        XCTAssertTrue(closed)
+        XCTAssertGreaterThan(first.cancelCount, 0)
+
+        clock.advance(600)
+        try await recognizer.appendAudio(self.audio(samples: 1600))
+        try await self.pump(recognizer) { callbacks.ends == ["end:before the pause"] }
+        await recognizer.reset()
+        await self.wait { second.sentFrames.count == 1 }
+        XCTAssertEqual(sockets.count, 2)
+        second.emit("After it.", final: true)
+        try await self.pump(recognizer) { callbacks.ends == ["end:before the pause", "end:After it."] }
+    }
+
+    func testThePauseGateSendsAShortTailOfSilenceThenNothing() {
+        let clock = Clock()
+        let gate = GrokMeetingPauseGate(uptime: { clock.now() })
+        gate.setPaused(true)
+        clock.advance(60)
+        XCTAssertTrue(gate.admitsAudio, "Local captions are left as upstream has them")
+
+        gate.setPaused(false)
+        gate.isEnabled = true
+        gate.setPaused(true)
+        clock.advance(GrokMeetingPauseGate.tailSeconds - 0.5)
+        XCTAssertTrue(gate.admitsAudio, "xAI needs silence to end the phrase in progress")
+        gate.setPaused(true)
+        clock.advance(1)
+        XCTAssertFalse(gate.admitsAudio, "Pausing twice doesn't start the tail again")
+        gate.setPaused(false)
+        XCTAssertTrue(gate.admitsAudio)
+    }
+
     func testFinishReturnsWhatArrivedAndStartsOver() async throws {
         let socket = FakeSocket()
         let callbacks = Callbacks()

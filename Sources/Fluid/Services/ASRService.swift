@@ -639,6 +639,7 @@ final class ASRService: ObservableObject {
     /// When the audio behind the latest live preview was taken (system uptime). A preview is
     /// published after decoding, so it can arrive later than speech it doesn't contain yet.
     private(set) var partialTranscriptionCapturedAt: TimeInterval = 0
+    private var previewCaptureClock = StreamingPreviewCaptureClock()
     @Published var wordBoostStatusText: String = "Word boost: off"
     @Published var micStatus: AVAuthorizationStatus = .notDetermined
     @Published var isAsrReady: Bool = false
@@ -3061,6 +3062,7 @@ final class ASRService: ObservableObject {
         self.benchmarkCompletedStreamingChunks = 0
         self.benchmarkLastChunkSampleCount = 0
         (self.transcriptionProvider as? FluidAudioProvider)?.resetStreamingPreviewCache()
+        self.previewCaptureClock.reset()
         GrokSTTRetryCenter.shared.recordingWillStart()
         self.audioCapturePipeline.setRecordingEnabled(
             true,
@@ -7306,6 +7308,7 @@ final class ASRService: ObservableObject {
         // Thread-safe count check
         let currentSampleCount = self.audioBuffer.count
         let capturedAt = ProcessInfo.processInfo.systemUptime
+        self.previewCaptureClock.note(samples: currentSampleCount, at: capturedAt)
         // Most ASR models require at least 1 second of 16kHz audio (16,000 samples) to transcribe
         let minSamples = self.minimumStreamingPreviewSamples
         guard currentSampleCount >= minSamples else {
@@ -7452,7 +7455,8 @@ final class ASRService: ObservableObject {
             if !newText.isEmpty {
                 // Smart diff: only show truly new words
                 let updatedText = self.smartDiffUpdate(previous: self.previousFullTranscription, current: newText)
-                self.partialTranscriptionCapturedAt = capturedAt
+                self.partialTranscriptionCapturedAt = result.previewCoveredSamples
+                    .map { self.previewCaptureClock.captureTime(ofSample: $0) } ?? capturedAt
                 self.partialTranscription = updatedText
                 self.previousFullTranscription = newText
 

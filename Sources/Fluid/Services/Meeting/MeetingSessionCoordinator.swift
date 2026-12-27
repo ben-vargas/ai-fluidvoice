@@ -278,6 +278,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// The meeting keeps running, but audio from every track is left out until resumed.
     func setPaused(_ paused: Bool) {
         guard self.isRecording, self.isPauseRequested != paused else { return }
+        self.liveTranscriptionCoordinator?.setPaused(paused)
         self.capture.setPaused(paused)
         self.isPauseRequested = paused
     }

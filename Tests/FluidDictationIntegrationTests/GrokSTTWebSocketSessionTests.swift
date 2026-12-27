@@ -126,6 +126,53 @@ final class GrokSTTWebSocketSessionTests: XCTestCase {
         XCTAssertEqual(text, "debug builds. Using Grok.")
     }
 
+    func testHeardThroughFollowsTheAudioEachEventAccountsFor() async throws {
+        let transport = FakeGrokSTTWebSocketTransport()
+        let connection = FakeGrokSTTWebSocketConnection()
+        transport.enqueueConnection(connection)
+        let session = GrokSTTWebSocketSession(
+            configuration: .grokDictation,
+            resolver: RecordingGrokSTTResolver(),
+            transport: transport
+        )
+        let start = Task.detached { try await session.start() }
+        await grokSTTAssertEventually { transport.connections.count == 1 }
+        connection.emitJSON(["type": "transcript.created"])
+        try await start.value
+        XCTAssertEqual(session.heardThrough, 0)
+
+        connection.emitJSON(["type": "transcript.partial", "start": 0, "duration": 1.5, "text": "one"])
+        await grokSTTAssertEventually { session.transcript == "one" }
+        XCTAssertEqual(session.heardThrough, 1.5, accuracy: 0.001)
+
+        // Unknown timing keeps the text and claims nothing new.
+        connection.emitJSON(["type": "transcript.partial", "start": 0, "text": "one two"])
+        await grokSTTAssertEventually { session.transcript == "one two" }
+        XCTAssertEqual(session.heardThrough, 1.5, accuracy: 0.001)
+
+        // Timing in a shape we don't know must not lose the text either.
+        connection.emitJSON(["type": "transcript.partial", "start": 0, "duration": 9, "text": "one two three", "words": "changed"])
+        await grokSTTAssertEventually { session.transcript == "one two three" }
+        XCTAssertEqual(session.heardThrough, 1.5, accuracy: 0.001)
+
+        // An utterance ends after silence that `duration` may not include.
+        connection.emitJSON([
+            "type": "transcript.partial", "start": 0, "duration": 2, "text": "One two three.", "is_final": true, "speech_final": true,
+            "words": [["text": "three.", "start": 1.6, "end": 2.0]],
+        ])
+        await grokSTTAssertEventually { session.transcript == "One two three." }
+        XCTAssertEqual(session.heardThrough, 2.4, accuracy: 0.001)
+
+        // If it does include the silence, nothing is added on top.
+        connection.emitJSON([
+            "type": "transcript.partial", "start": 3, "duration": 1.4, "text": "Four.", "is_final": true, "speech_final": true,
+            "words": [["text": "Four.", "start": 3.1, "end": 4.0]],
+        ])
+        await grokSTTAssertEventually { session.transcript == "One two three. Four." }
+        XCTAssertEqual(session.heardThrough, 4.4, accuracy: 0.001)
+        session.cancel()
+    }
+
     func testPreAudioDoneDropDoesNotReturnPartials() async throws {
         let transport = FakeGrokSTTWebSocketTransport()
         let connection = FakeGrokSTTWebSocketConnection()

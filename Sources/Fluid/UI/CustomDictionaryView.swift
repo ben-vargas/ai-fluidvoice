@@ -424,6 +424,12 @@ struct CustomDictionaryView: View {
                     Text("When FluidVoice types the wrong version, we’ll change it to your word.")
                         .fluidText(.body)
                         .foregroundStyle(self.theme.look.secondaryText)
+                    if self.settings.selectedSpeechModel.isCloudEngine {
+                        Text(GrokSTTSettingsCopy.dictionaryTraining)
+                            .fluidText(.body)
+                            .foregroundStyle(self.theme.look.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     self.manualReplacementComposer
                 }
             } else {
@@ -443,10 +449,10 @@ struct CustomDictionaryView: View {
                     savedWord: self.wizardSavedWord,
                     onContinue: {
                         let captures = self.trainingSampleCount
-                        self.wizardStep = captures >= 3 ? .review : .recording
+                        self.showLearningStep(captures >= 3 ? .review : .recording)
                     },
                     onRecord: {
-                        self.wizardStep = .recording
+                        guard self.showLearningStep(.recording) else { return }
                         Task { await self.startAutomaticTrainingIfIdle() }
                     },
                     onSave: {
@@ -454,22 +460,15 @@ struct CustomDictionaryView: View {
                     },
                     onBack: { self.wizardStep = .spelling },
                     onNewWord: self.startNewDictionaryWord,
-                    onManual: {
-                        self.manualReturnStep = self.wizardStep
-                        if self.manualSourceWord != self.normalizedTrainingReplacement || self.manualDraft.replacement.isEmpty {
-                            self.manualSourceWord = self.normalizedTrainingReplacement
-                            self.manualDraft = .init(triggers: self.trainingVariants.joined(separator: ", "), replacement: self.normalizedTrainingReplacement)
-                        }
-                        self.wizardStep = .manual
-                    },
+                    onManual: self.openManualEntry,
                     onPracticeMore: {
                         self.trainingReplacement = self.wizardSavedWord
-                        self.wizardStep = .recording
+                        self.showLearningStep(.recording)
                     },
                     onRedo: {
                         guard !self.isTrainingRecording, !self.isTrainingProcessing, !self.isTrainingStarting else { return }
                         self.resetTraining(keepingWord: true)
-                        self.wizardStep = .recording
+                        self.showLearningStep(.recording)
                     },
                     wordFocusRequest: self.newWordFocusRequest,
                     automaticCaptureActive: self.isAutomaticTrainingEnabled,
@@ -490,6 +489,26 @@ struct CustomDictionaryView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func openManualEntry() {
+        self.manualReturnStep = self.wizardStep
+        if self.manualSourceWord != self.normalizedTrainingReplacement || self.manualDraft.replacement.isEmpty {
+            self.manualSourceWord = self.normalizedTrainingReplacement
+            self.manualDraft = .init(triggers: self.trainingVariants.joined(separator: ", "), replacement: self.normalizedTrainingReplacement)
+        }
+        self.wizardStep = .manual
+    }
+
+    /// Returns false when the selected engine can't learn from recordings, so typing opened instead.
+    @discardableResult
+    private func showLearningStep(_ step: DictionaryWordWizardStep) -> Bool {
+        guard step.available(with: self.settings.selectedSpeechModel) == step else {
+            self.openManualEntry()
+            return false
+        }
+        self.wizardStep = step
+        return true
     }
 
     private var manualReplacementComposer: some View {
