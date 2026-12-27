@@ -141,24 +141,28 @@ final class GrokSTTWebSocketSessionTests: XCTestCase {
         try await start.value
         XCTAssertEqual(session.heardThrough, 0)
 
-        connection.emitJSON(["type": "transcript.partial", "start": 0, "duration": 1.5, "text": "one"])
-        await grokSTTAssertEventually { session.transcript == "one" }
-        XCTAssertEqual(session.heardThrough, 1.5, accuracy: 0.001)
+        func words(_ text: String, end: Double) -> [[String: Any]] { [["text": text, "start": end - 0.3, "end": end]] }
 
-        // Unknown timing keeps the text and claims nothing new.
-        connection.emitJSON(["type": "transcript.partial", "start": 0, "text": "one two"])
-        await grokSTTAssertEventually { session.transcript == "one two" }
-        XCTAssertEqual(session.heardThrough, 1.5, accuracy: 0.001)
+        connection.emitJSON(["type": "transcript.partial", "start": 0, "duration": 1.5, "text": "send it", "words": words("it", end: 1.2)])
+        await grokSTTAssertEventually { session.transcript == "send it" }
+        XCTAssertEqual(session.heardThrough, 1.2, accuracy: 0.001)
 
-        // Timing in a shape we don't know must not lose the text either.
+        // The event spans newer audio, but its text doesn't show it yet.
+        connection.emitJSON(["type": "transcript.partial", "start": 0, "duration": 2.5, "text": "send it", "words": words("it", end: 1.2)])
+        connection.emitJSON(["type": "transcript.partial", "start": 0, "duration": 2.8, "text": ""])
+        connection.emitJSON(["type": "transcript.partial", "start": 0, "duration": 2.9, "text": "send it."])
+        await grokSTTAssertEventually { session.transcript == "send it." }
+        XCTAssertEqual(session.heardThrough, 1.2, accuracy: 0.001)
+
+        // Timing in a shape we don't know must not lose the text.
         connection.emitJSON(["type": "transcript.partial", "start": 0, "duration": 9, "text": "one two three", "words": "changed"])
         await grokSTTAssertEventually { session.transcript == "one two three" }
-        XCTAssertEqual(session.heardThrough, 1.5, accuracy: 0.001)
+        XCTAssertEqual(session.heardThrough, 1.2, accuracy: 0.001)
 
         // An utterance ends after silence that `duration` may not include.
         connection.emitJSON([
             "type": "transcript.partial", "start": 0, "duration": 2, "text": "One two three.", "is_final": true, "speech_final": true,
-            "words": [["text": "three.", "start": 1.6, "end": 2.0]],
+            "words": words("three.", end: 2),
         ])
         await grokSTTAssertEventually { session.transcript == "One two three." }
         XCTAssertEqual(session.heardThrough, 2.4, accuracy: 0.001)

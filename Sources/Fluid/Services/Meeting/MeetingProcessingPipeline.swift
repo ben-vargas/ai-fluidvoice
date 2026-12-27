@@ -1428,7 +1428,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             self.backendIDProvider = { languageCode in
                 let engine = SettingsStore.shared.selectedSpeechModel
                 if let grok = GrokMeetingBackends.backendIDForSavedEngine(languageCode: languageCode, selectedModel: engine) { return grok }
-                return SettingsStore.shared.meetingTranscriptionBackendID.forNewMeetingAttempt
+                return GrokMeetingBackends.savedPreference(SettingsStore.shared.meetingTranscriptionBackendID)
             }
         }
     }

@@ -242,6 +242,10 @@ actor GrokMeetingLiveRecognizer: MeetingLiveRecognizer {
         self.reconnectIfDue(now: now)
     }
 
+    var hasTextWaiting: Bool {
+        !self.awaitingResetAfterEOU && !self.events.isEmpty
+    }
+
     /// Hands queued socket events to the engine: the latest partial, or one finished utterance.
     func processBufferedAudio() async throws {
         guard !self.awaitingResetAfterEOU else { return }

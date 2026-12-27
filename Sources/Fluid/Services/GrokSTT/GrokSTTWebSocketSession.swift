@@ -498,8 +498,10 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
         }
         firstByteMs = firstByte
         self.assembler.record(start: start, text: text, isUtteranceFinal: isUtteranceFinal)
-        let heard = timing?.heardThrough(isUtteranceFinal: isUtteranceFinal) ?? 0
-        self.heardThroughSeconds = max(self.heardThroughSeconds, heard)
+        // An empty event leaves the older text standing, so it can't vouch for newer audio.
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let heard = timing?.heardThrough(isUtteranceFinal: isUtteranceFinal) {
+            self.heardThroughSeconds = max(self.heardThroughSeconds, heard)
+        }
         snapshot = self.assembler.transcript
         self.lock.unlock()
         if let firstByteMs {
@@ -987,14 +989,16 @@ private nonisolated struct GrokSTTEventTiming: Decodable {
         self.lastWordEnd = try values.decodeIfPresent([Word].self, forKey: .words)?.compactMap(\.end).max()
     }
 
-    /// The point in the audio up to which this event proves xAI has listened, or `nil` if unknown.
+    /// The point in the audio up to which this event's text is known to be complete, or `nil`.
+    ///
+    /// Interim text can lag the audio its event spans, so an interim only vouches for the words it
+    /// contains. An utterance-final is complete, and comes only after a stretch of silence, which
+    /// `duration` may or may not include.
     func heardThrough(isUtteranceFinal: Bool) -> Double? {
-        guard let duration, duration.isFinite, duration >= 0 else { return nil }
-        let end = self.start + duration
-        // An utterance ends only after a stretch of silence, which `duration` may leave out.
-        guard isUtteranceFinal, let lastWord = self.lastWordEnd else { return end }
         // Word times count from the start of the stream, or of the utterance if they are too early for that.
-        let lastWordEnd = lastWord < self.start ? self.start + lastWord : lastWord
-        return max(end, lastWordEnd + GrokSTTWebSocketSession.endpointingSilence)
+        let lastWord = self.lastWordEnd.map { $0 < self.start ? self.start + $0 : $0 }
+        guard isUtteranceFinal else { return lastWord }
+        let silence = lastWord.map { $0 + GrokSTTWebSocketSession.endpointingSilence }
+        return [self.duration.map { self.start + $0 }, silence].compactMap(\.self).max()
     }
 }

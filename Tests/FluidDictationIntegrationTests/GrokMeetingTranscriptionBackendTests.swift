@@ -64,6 +64,13 @@ final class GrokMeetingTranscriptionBackendTests: XCTestCase {
         XCTAssertFalse(GrokMeetingTranscriptionBackend.handles(languageCode: "en", selectedModel: .fluidParakeetPro))
     }
 
+    func testASavedBackendPreferenceNeverChoosesGrok() {
+        XCTAssertEqual(GrokMeetingBackends.savedPreference(.grokSTT), .productionDefault)
+        XCTAssertEqual(GrokMeetingBackends.savedPreference(.grokSTTNemotron), .productionDefault)
+        XCTAssertEqual(GrokMeetingBackends.savedPreference(.legacyCompatibility), .productionDefault)
+        XCTAssertEqual(GrokMeetingBackends.savedPreference(MeetingBackendID(rawValue: "other")).rawValue, "other")
+    }
+
     func testPipelineRoutesByMeetingLanguageWhileGrokIsSelected() async {
         let settings = SettingsStore.shared
         let previousModel = settings.selectedSpeechModel
@@ -670,6 +677,47 @@ final class GrokMeetingLiveRecognizerTests: XCTestCase {
         XCTAssertGreaterThan(socket.cancelCount, 0)
     }
 
+    /// The echo filter compares caption times, so a phrase from before a pause must not be dated after it.
+    func testAPhraseLeftOpenByAPauseKeepsItsOwnTime() async throws {
+        let socket = FakeSocket()
+        let clock = Clock()
+        let recognizer = await self.makeRecognizer(Sockets([socket]), clock: clock, callbacks: Callbacks())
+        try await recognizer.prepareModels()
+        let engine = MeetingLiveTrackEngine(kind: .applicationAudio, recognizer: recognizer)
+        let ends = OSAllocatedUnfairLock(initialState: [String: Double]())
+        let partials = OSAllocatedUnfairLock(initialState: 0)
+        await engine.configure(
+            onPartial: { _, _, _, _, _ in partials.withLock { $0 += 1 } },
+            onUtterance: { _, _, text, _, end in ends.withLock { $0[text] = end.seconds } },
+            onDegraded: { _, reason in XCTFail("Unexpected degradation: \(reason)") },
+            onReady: { _ in }
+        )
+        await engine.diagnosticInstallCallbacks()
+        func feed(at seconds: Double) async {
+            await engine.diagnosticConsume(MeetingLiveSampleCopy.Sample(
+                buffer: self.audio(samples: 1600),
+                pts: CMTime(seconds: seconds, preferredTimescale: 1000),
+                duration: CMTime(value: 100, timescale: 1000)
+            ))
+        }
+
+        socket.emit("see you after lunch")
+        var fed = 0
+        while partials.withLock({ $0 }) == 0, fed < 400 {
+            await feed(at: Double(fed) * 0.1)
+            fed += 1
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let pausedAt = Double(fed) * 0.1
+        clock.advance(GrokMeetingLiveRecognizer.idleCloseSeconds + 1)
+        _ = await recognizer.closeIfIdle()
+        await feed(at: pausedAt + 600)
+
+        let end = try XCTUnwrap(ends.withLock { $0["see you after lunch"] })
+        XCTAssertEqual(end, pausedAt, accuracy: 0.01)
+        await engine.stop()
+    }
+
     @MainActor
     func testGrokCaptionsOnlyWhileGrokIsSelectedAndKnowsTheLanguage() {
         let settings = SettingsStore.shared
@@ -1029,9 +1077,9 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
 
         XCTAssertEqual(uploads.all.map(\.sampleCount), [80_000, 48_000])
         XCTAssertEqual(output.result.text, "part1 part2")
-        XCTAssertEqual(output.words.map(\.text), ["w1", "late1", "w2", "late2"])
-        XCTAssertEqual(output.words.map(\.start), [1, 4.5, 6, 8])
-        XCTAssertEqual(output.words.map(\.end), [2, 5, 7, 8])
+        XCTAssertEqual(output.words.map(\.text), ["w1", "late1", "w2 late2"])
+        XCTAssertEqual(output.words.map(\.start), [1, 4.5, 6])
+        XCTAssertEqual(output.words.map(\.end), [2, 5, 7])
     }
 
     func testSessionGivesUpTimingsWhenAnyRequestCameBackUntimedSoNoTextIsLost() async throws {
@@ -1129,7 +1177,7 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
         XCTAssertEqual(failures.first, .offline)
     }
 
-    func testRESTClientReadsWordTimingsAndDropsUnusableOnes() async throws {
+    func testRESTClientReadsWordTimingsAndLosesNoWordWithoutOne() async throws {
         let http = FakeGrokSTTHTTPClient()
         http.enqueue(status: 200, json: [
             "text": "The balance is $167.",
@@ -1151,7 +1199,7 @@ final class GrokMeetingNemotronBackendTests: XCTestCase {
             timeout: 30
         )
         XCTAssertEqual(transcript.text, "The balance is $167.")
-        XCTAssertEqual(transcript.words.map(\.text), ["The", "balance", "$167."])
+        XCTAssertEqual(transcript.words.map(\.text), ["The", "balance backwards untimed", "$167."])
         XCTAssertEqual(transcript.words.map(\.start), [0.24, 0.48, 1.12])
 
         // A transcript without a `words` array is still a transcript.

@@ -345,14 +345,8 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
         if text.isEmpty {
             throw GrokSTTError.emptyTranscript
         }
-        let words = (decoded.words ?? []).compactMap { word -> ASRWordTiming? in
-            let trimmed = word.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !trimmed.isEmpty, let start = word.start, let end = word.end,
-                  start.isFinite, end.isFinite, start >= 0, end >= start
-            else { return nil }
-            return ASRWordTiming(text: trimmed, start: start, end: end)
-        }
-        return GrokSTTRESTTranscript(text: text, words: words)
+        let words = (decoded.words ?? []).map { ASRWordTiming(text: $0.text ?? "", start: $0.start ?? .nan, end: $0.end ?? .nan) }
+        return GrokSTTRESTTranscript(text: text, words: GrokSTTRESTTranscript.joiningUntimed(words))
     }
 }
 
@@ -361,6 +355,26 @@ final nonisolated class GrokSTTRESTClient: @unchecked Sendable {
 nonisolated struct GrokSTTRESTTranscript {
     let text: String
     let words: [ASRWordTiming]
+
+    /// Meetings build their transcript from timed words alone and skip any that take no time, so a
+    /// word without a usable time joins its neighbour instead of vanishing. Empty if none has one.
+    static func joiningUntimed(_ words: [ASRWordTiming]) -> [ASRWordTiming] {
+        var joined: [ASRWordTiming] = []
+        var leading: [String] = []
+        for word in words {
+            let text = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            if word.start.isFinite, word.end.isFinite, word.start >= 0, word.end > word.start {
+                joined.append(ASRWordTiming(text: (leading + [text]).joined(separator: " "), start: word.start, end: word.end))
+                leading = []
+            } else if let previous = joined.popLast() {
+                joined.append(ASRWordTiming(text: previous.text + " " + text, start: previous.start, end: previous.end))
+            } else {
+                leading.append(text)
+            }
+        }
+        return joined
+    }
 }
 
 private nonisolated struct GrokSTTRESTTranscriptResponse: Decodable {

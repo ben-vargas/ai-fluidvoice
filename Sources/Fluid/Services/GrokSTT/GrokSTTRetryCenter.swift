@@ -13,7 +13,6 @@ import SwiftUI
 final class GrokSTTRetryCenter {
     static let shared = GrokSTTRetryCenter()
 
-    static let maxDuration: TimeInterval = 10 * 60
     static let ttl: TimeInterval = 15 * 60
 
     struct Pending {
@@ -90,16 +89,14 @@ final class GrokSTTRetryCenter {
         isPlainDictation: Bool = false
     ) {
         self.invalidateAttempt()
-        let maxSamples = GrokSTTAudioConverter.sampleRate * Int(Self.maxDuration)
-        let kept = samples.count > maxSamples ? Array(samples.prefix(maxSamples)) : samples
         self.pending = Pending(
-            samples: kept,
+            samples: samples,
             createdAt: self.now(),
             error: error,
             configuration: configuration,
             isPlainDictation: isPlainDictation
         )
-        GrokSTTLog.info("retry_retained samples=\(kept.count)")
+        GrokSTTLog.info("retry_retained samples=\(samples.count)")
         self.scheduleExpiry()
         self.panel?.showFailure(
             message: error.errorDescription ?? "Grok couldn't transcribe that recording.",

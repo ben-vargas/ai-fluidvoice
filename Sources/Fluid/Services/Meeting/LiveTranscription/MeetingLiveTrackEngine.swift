@@ -327,6 +327,7 @@ actor MeetingLiveTrackEngine {
         {
             comparisonProbe.offer(input, stage: self.kind == .microphone ? .microphoneRecognizerInput : .browserRecognizerInput)
         }
+        await self.finishGrokPhraseBeforeGap(nextPTS: sample.pts)
         self.currentFeedPTS = sample.pts
         if self.firstFeedUptime == nil { self.firstFeedUptime = self.uptime() }
         if self.comparisonProbe?.isRecordingDiagnostics == true || self.diagnosticsEnabled,
@@ -375,6 +376,18 @@ actor MeetingLiveTrackEngine {
             DebugLogger.shared.warning("Live captions audio processing failed: \(error)", source: "MeetingLive")
             self.onDegraded?(self.kind, "Live captions hit an error and resynced.")
             await self.resetUtterance(reason: .processingError)
+        }
+    }
+
+    /// A paused Grok meeting feeds no audio. Text that arrived since belongs to the time before the
+    /// pause, so take it before the first resumed sample moves the clock.
+    private func finishGrokPhraseBeforeGap(nextPTS: CMTime) async {
+        guard let grok = self.manager as? GrokMeetingLiveRecognizer,
+              let last = self.lastConsumedPTS, (nextPTS - last).seconds > 1
+        else { return }
+        while !self.isStopped, await grok.hasTextWaiting {
+            try? await grok.processBufferedAudio()
+            await self.applyRecognizerCallbacks()
         }
     }
 
