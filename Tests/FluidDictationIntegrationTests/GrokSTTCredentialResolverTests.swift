@@ -318,6 +318,33 @@ final class GrokSTTCredentialResolverTests: XCTestCase {
         XCTAssertEqual(withoutCLI.bearer, "first")
     }
 
+    /// The file notice and the preview go by `usesCursorSession`, so a request must not go to xAI while it is true.
+    func testRefusedXAISignInDoesNotReplaceAnExpiredCursorOne() async throws {
+        let files = MemoryGrokSTTFileSystem()
+        let write = { (expires: TimeInterval) in
+            let date = ISO8601DateFormatter().string(from: self.now.addingTimeInterval(expires))
+            files.files[self.authPath] =
+                Data(#"{"cursor::session":{"key":"cursor-token","oidc_issuer":"https://cursor.com","expires_at":"\#(date)"},"#.utf8)
+                    + self.sessionJSON(key: "refused", expiresFromNow: 3600).drop { $0 != UInt8(ascii: "\"") }
+        }
+        write(3600)
+        let resolver = self.makeResolver(
+            mode: .grokCLISession, apiKeys: InMemoryGrokSTTAPIKeyStore(), files: files, refresh: CountingGrokCLIRefresh()
+        )
+        _ = try await resolver.resolveCredentialAfterUnauthorized(rejectedBearerFingerprint: GrokSTTCredential.fingerprint("refused"))
+        write(-60)
+        for executables in [[], ["/Users/test/.grok/bin/grok"]] as [Set<String>] {
+            files.executables = executables
+            XCTAssertTrue(resolver.usesCursorSession)
+            do {
+                let credential = try await resolver.resolveCredential()
+                XCTFail("sent to \(credential.service)")
+            } catch {
+                XCTAssertTrue(error is GrokSTTError)
+            }
+        }
+    }
+
     /// The whole path of a live preview whose xAI sign-in is refused: socket, recovery, Cursor.
     @MainActor
     func testRefusedXAISignInMovesTheLivePreviewToCursor() async throws {

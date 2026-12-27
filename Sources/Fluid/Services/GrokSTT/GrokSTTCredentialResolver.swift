@@ -170,8 +170,10 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         return store.credential(from: refused)
     }
 
-    /// The last resort when nothing else can be renewed. xAI may have refused it only for a moment.
+    /// The last resort when nothing else can be renewed. xAI may have refused it only for a moment. Not with a
+    /// Cursor sign-in in the file: everything else then expects audio to go to Cursor.
     private func liveRefusedEntry(in entries: [GrokCLIAuthLoadedEntry]) -> GrokCLIAuthLoadedEntry? {
+        guard !entries.contains(where: \.service.isCursor) else { return nil }
         let refused = self.lock.withLock { self.refusedByXAI }
         let live = entries.filter { !$0.isExpired && Self.matches($0, refused) }
         return self.dependencies.authStore.pick(from: live, previousKeys: [:], exclude: nil)

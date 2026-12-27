@@ -350,6 +350,32 @@ final class GrokCursorTranscriptionTests: XCTestCase {
         XCTAssertEqual(session.livePreview.heardThrough, 19, accuracy: 0.1, "the noise isn't covered")
     }
 
+    /// After a slow start the first preview can already be long enough to settle.
+    func testFirstPreviewDoesNotCoverNoiseAfterItsWords() async {
+        let session = GrokCursorPreviewSession(
+            resolver: self.cursorResolver(), transcribe: CallLog(replies: ["hello send", ""]).transcribe
+        )
+        session.append(pcm16: self.speech(seconds: 19) + Data(count: 6400) + self.speech(seconds: 1.8))
+        _ = await session.update(credential: self.cursorCredential)
+        XCTAssertEqual(session.livePreview.text, "hello send")
+        XCTAssertEqual(session.livePreview.heardThrough, 19.1, accuracy: 0.1)
+    }
+
+    /// A backlog of noise after an outage is worked through instead of asked for forever.
+    func testPreviewGetsThroughSeveralWordlessClips() async {
+        let calls = CallLog(replies: ["hello"])
+        let session = GrokCursorPreviewSession(resolver: self.cursorResolver(), transcribe: calls.transcribe)
+        session.append(pcm16: self.speech(seconds: 1))
+        _ = await session.update(credential: self.cursorCredential)
+        session.append(pcm16: self.speech(seconds: 60))
+        for _ in 0..<8 { _ = await session.update(credential: self.cursorCredential) }
+        XCTAssertLessThanOrEqual(calls.byteCounts.last ?? .max, 20 * 32_000)
+        let settled = calls.byteCounts.count
+        _ = await session.update(credential: self.cursorCredential)
+        XCTAssertEqual(calls.byteCounts.count, settled + 1, "only the unsettled end is sent again")
+        XCTAssertEqual(session.livePreview.text, "hello")
+    }
+
     /// A clip is settled for good, so one that had words and comes back empty is asked for again, once.
     func testPreviewAsksAgainBeforeSettlingAnEmptyClip() async {
         for (replies, expected) in [

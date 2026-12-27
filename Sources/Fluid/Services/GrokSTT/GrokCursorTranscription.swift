@@ -278,6 +278,8 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
                 let clip = Data(rest.prefix(cut))
                 let words = try await self.text(of: clip, credential: credential)
                 if words.isEmpty, previous.text != settledText, !GrokCursorTranscription.isSilent(clip), self.isFirstDoubt(at: settledEnd) {
+                    // Clips settled on the way here stay settled, so every retry gets further.
+                    self.lock.withLock { (self.settledText, self.settledBytes) = (settled, settledEnd) }
                     return Self.shortestInterval
                 }
                 settled = Self.joined(settled, words)
@@ -286,10 +288,10 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
                 try Task.checkCancellation()
             }
             let tail = try await self.text(of: rest, credential: credential)
-            if tail.isEmpty, !previous.text.isEmpty, !GrokCursorTranscription.isSilent(rest) {
+            if tail.isEmpty, !(previous.text.isEmpty && settled.isEmpty), !GrokCursorTranscription.isSilent(rest) {
                 // Sound without words: don't claim the preview covers it. What was just settled may still be new.
                 if settledEnd > settledBytes {
-                    let isNew = Double(settledEnd) / Double(Self.bytesPerSecond) > previous.heardThrough
+                    let isNew = !settled.isEmpty && Double(settledEnd) / Double(Self.bytesPerSecond) > previous.heardThrough
                     self.publish(
                         text: isNew ? settled : previous.text,
                         heard: isNew ? settledEnd : Int(previous.heardThrough * Double(Self.bytesPerSecond)),
