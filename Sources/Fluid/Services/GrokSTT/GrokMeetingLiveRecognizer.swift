@@ -66,6 +66,9 @@ nonisolated enum GrokMeetingCaptions {
 /// recognizer then sees no audio, closes its socket, and reconnects when audio comes back.
 final nonisolated class GrokMeetingPauseGate: Sendable {
     static let tailSeconds: Double = 3
+    /// Missing audio longer than this is a pause rather than uneven capture timing. Kept short, because
+    /// a pause that ends just after the tail withholds only a moment of audio.
+    static let shortestGap: Double = 0.25
 
     private struct State {
         var isEnabled = false

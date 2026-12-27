@@ -679,7 +679,7 @@ final class GrokMeetingLiveRecognizerTests: XCTestCase {
 
     /// The echo filter compares caption times, so a phrase from before a pause must not be dated after it.
     func testAPhraseLeftOpenByAPauseKeepsItsOwnTime() async throws {
-        try await self.checkPhraseLeftOpen(pauseSeconds: 600) { recognizer, clock, _ in
+        try await self.checkPhraseLeftOpen(gapSeconds: 600) { recognizer, clock, _ in
             clock.advance(GrokMeetingLiveRecognizer.idleCloseSeconds + 1)
             _ = await recognizer.closeIfIdle()
         }
@@ -687,11 +687,14 @@ final class GrokMeetingLiveRecognizerTests: XCTestCase {
 
     /// Resumed before the idle close, with a socket that died without ending the phrase.
     func testAPhraseLeftOpenByAShortPauseKeepsItsOwnTime() async throws {
-        try await self.checkPhraseLeftOpen(pauseSeconds: 3) { _, _, socket in socket.fail(.offline) }
+        // Only audio withheld after the tail is missing, so a 3.5 s pause is a half-second gap.
+        for gap in [0.5, 3] {
+            try await self.checkPhraseLeftOpen(gapSeconds: gap) { _, _, socket in socket.fail(.offline) }
+        }
     }
 
     private func checkPhraseLeftOpen(
-        pauseSeconds: Double,
+        gapSeconds: Double,
         whilePaused: (GrokMeetingLiveRecognizer, Clock, FakeSocket) async -> Void
     ) async throws {
         let socket = FakeSocket()
@@ -725,7 +728,7 @@ final class GrokMeetingLiveRecognizerTests: XCTestCase {
         }
         let pausedAt = Double(fed) * 0.1
         await whilePaused(recognizer, clock, socket)
-        await feed(at: pausedAt + pauseSeconds)
+        await feed(at: pausedAt + gapSeconds)
 
         let end = try XCTUnwrap(ends.withLock { $0["see you after lunch"] })
         XCTAssertEqual(end, pausedAt, accuracy: 0.01)

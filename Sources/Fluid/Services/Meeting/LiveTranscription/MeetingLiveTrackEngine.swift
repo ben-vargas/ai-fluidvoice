@@ -383,7 +383,7 @@ actor MeetingLiveTrackEngine {
     /// to the time before the pause, so finish them before the first resumed sample moves the clock.
     private func finishGrokPhraseBeforeGap(nextPTS: CMTime) async {
         guard let grok = self.manager as? GrokMeetingLiveRecognizer,
-              let last = self.lastConsumedPTS, (nextPTS - last).seconds > 1
+              let last = self.lastConsumedPTS, (nextPTS - last).seconds > GrokMeetingPauseGate.shortestGap
         else { return }
         await self.drainWaitingText(from: grok)
         await grok.closeOpenUtterance()

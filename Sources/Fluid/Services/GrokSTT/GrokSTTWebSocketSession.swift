@@ -965,8 +965,8 @@ private nonisolated struct GrokSTTServerEvent: Decodable {
     }
 }
 
-/// Where a `transcript.partial` sits in the audio. Decoded apart from the event, so a timing field
-/// xAI changes or drops can cost only the timing, never the text.
+/// Where a `transcript.partial` sits in the audio. Decoded apart from the event, so a duration or
+/// word time xAI changes or drops can cost only the timing, never the text.
 nonisolated struct GrokSTTEventTiming: Decodable {
     private struct Word: Decodable {
         let start: Double?
