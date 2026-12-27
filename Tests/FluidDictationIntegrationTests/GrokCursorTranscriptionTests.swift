@@ -361,6 +361,19 @@ final class GrokCursorTranscriptionTests: XCTestCase {
         XCTAssertEqual(session.livePreview.heardThrough, 19.1, accuracy: 0.1)
     }
 
+    /// Room noise covered so far must not hide the first words when they are settled.
+    func testFirstWordsShowAfterCoveredNoise() async {
+        let calls = CallLog(replies: ["", "ship it", ""])
+        let session = GrokCursorPreviewSession(resolver: self.cursorResolver(), transcribe: calls.transcribe)
+        session.append(pcm16: self.speech(seconds: 19) + Data(count: 6400) + self.speech(seconds: 0.5))
+        _ = await session.update(credential: self.cursorCredential)
+        XCTAssertEqual(session.livePreview.text, "")
+        session.append(pcm16: self.speech(seconds: 1))
+        _ = await session.update(credential: self.cursorCredential)
+        XCTAssertEqual(session.livePreview.text, "ship it")
+        XCTAssertEqual(session.livePreview.heardThrough, 19.1, accuracy: 0.1)
+    }
+
     /// A backlog of noise after an outage is worked through instead of asked for forever.
     func testPreviewGetsThroughSeveralWordlessClips() async {
         let calls = CallLog(replies: ["hello"])

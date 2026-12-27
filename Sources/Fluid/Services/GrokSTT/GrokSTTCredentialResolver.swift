@@ -146,10 +146,7 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
         let store = self.dependencies.authStore
         let entries = try self.loadEntries()
         guard let picked = self.pick(from: entries) else { throw GrokSTTError.noCredentialConfigured }
-        self.lock.withLock {
-            // Every sign-in was refused, so they all get another chance.
-            if Self.matches(picked, self.refusedByXAI) { self.refusedByXAI = [] }
-        }
+        self.forgetRefusals(ifUsing: picked)
         if !picked.isExpired {
             return store.credential(from: picked)
         }
@@ -164,10 +161,18 @@ final nonisolated class GrokSTTCredentialResolver: GrokSTTCredentialResolving, @
 
         let refreshed = (try? store.loadEntries()) ?? []
         if let next = self.pick(from: refreshed, previousKeys: previous), !next.isExpired {
+            self.forgetRefusals(ifUsing: next)
             return store.credential(from: next)
         }
         guard let refused = self.liveRefusedEntry(in: refreshed) else { throw GrokSTTError.grokSessionExpired }
         return store.credential(from: refused)
+    }
+
+    /// `pick` returns a refused sign-in only when every one was refused, so they all get another chance.
+    private func forgetRefusals(ifUsing entry: GrokCLIAuthLoadedEntry) {
+        self.lock.withLock {
+            if Self.matches(entry, self.refusedByXAI) { self.refusedByXAI = [] }
+        }
     }
 
     /// The last resort when nothing else can be renewed. xAI may have refused it only for a moment. Not with a

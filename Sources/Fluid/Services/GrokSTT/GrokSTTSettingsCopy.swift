@@ -35,8 +35,9 @@ nonisolated enum GrokSTTSettingsCopy {
 
     @MainActor
     static var fileUpload: String {
+        // Renewing the CLI's sign-in during the upload can change the service.
         let destination = if GrokSTTSavedSignIn.usesCursor {
-            "Cursor"
+            "Cursor (or to xAI, if the grok CLI signs you in there)"
         } else if SettingsStore.shared.grokSTTAuthMode == .grokCLISession {
             "xAI (or to Cursor, if that is how the grok CLI signs you in)"
         } else {

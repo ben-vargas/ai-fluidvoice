@@ -291,10 +291,11 @@ final nonisolated class GrokCursorPreviewSession: StreamingTranscriptionSession,
             if tail.isEmpty, !(previous.text.isEmpty && settled.isEmpty), !GrokCursorTranscription.isSilent(rest) {
                 // Sound without words: don't claim the preview covers it. What was just settled may still be new.
                 if settledEnd > settledBytes {
-                    let isNew = !settled.isEmpty && Double(settledEnd) / Double(Self.bytesPerSecond) > previous.heardThrough
+                    let covered = Int((previous.heardThrough * Double(Self.bytesPerSecond)).rounded())
+                    let isNew = !settled.isEmpty && (previous.text.isEmpty || settledEnd > covered)
                     self.publish(
                         text: isNew ? settled : previous.text,
-                        heard: isNew ? settledEnd : Int(previous.heardThrough * Double(Self.bytesPerSecond)),
+                        heard: isNew ? settledEnd : covered,
                         settled: settled,
                         settledBytes: settledEnd
                     )
