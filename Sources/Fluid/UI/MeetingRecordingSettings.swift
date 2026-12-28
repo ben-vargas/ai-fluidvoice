@@ -84,7 +84,7 @@ struct MeetingRecordingSettings: View {
         let code = self.draft.languageCode
         guard MeetingRetranscriptionLanguage.canonicalCode(code) != nil else {
             if GrokSTTLanguage.codes.contains(code) {
-                return "\(GrokSTTLanguage.displayName(for: code)) requires Grok Speech. Select it in Speech & AI or choose another language."
+                return "\(GrokSTTLanguage.displayName(for: code)) requires Grok Speech with an xAI sign-in. Set it up in Speech & AI or choose another language."
             }
             return "Choose a supported language for the transcript."
         }

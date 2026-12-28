@@ -35,6 +35,7 @@ actor GrokSTTDictationController {
     private var session: (any StreamingTranscriptionSession)?
     private var sessionID = UUID()
     private var created = false
+    private var didReplaceSession = false
     private var sentSamples = 0
     private var lastActivity = Date()
     private var isFinishing = false
@@ -128,6 +129,7 @@ actor GrokSTTDictationController {
                 await self?.markCreated(sessionID: sessionID)
             } catch {
                 GrokSTTLog.info("session_start_failed error=\(String(describing: error))")
+                if error is GrokSTTSignInChanged || error as? GrokSTTError == .needsXAISignIn { await self?.replaceSession(sessionID: sessionID) }
             }
         }
         return session
@@ -157,6 +159,15 @@ actor GrokSTTDictationController {
         self.close(generation: generation)
         self.idleWatch = nil
         return true
+    }
+
+    /// Refreshing an expired sign-in can turn an xAI one into a Cursor one, or back. The session made for the
+    /// other service refuses it; asking again, once, makes the kind of session that fits.
+    private func replaceSession(sessionID: UUID) {
+        guard self.sessionID == sessionID, !self.isFinishing, !self.didReplaceSession else { return }
+        self.tearDownSession()
+        self.didReplaceSession = true
+        _ = self.openSessionIfNeeded()
     }
 
     private func markCreated(sessionID: UUID) {
@@ -196,6 +207,7 @@ actor GrokSTTDictationController {
         self.session = nil
         self.sessionID = UUID()
         self.created = false
+        self.didReplaceSession = false
         self.sentSamples = 0
     }
 }

@@ -45,6 +45,8 @@ nonisolated enum GrokSTTError: Error, LocalizedError, CustomStringConvertible, C
     case unsupportedFile
     case dictionaryTrainingUnsupported
     case videoUploadForbidden
+    /// Meetings need word timings and streaming, which a Cursor session doesn't give access to.
+    case needsXAISignIn
 
     var numericCode: Int {
         switch self {
@@ -68,6 +70,7 @@ nonisolated enum GrokSTTError: Error, LocalizedError, CustomStringConvertible, C
         case .unsupportedFile: return 1604
         case .dictionaryTrainingUnsupported: return 1605
         case .videoUploadForbidden: return 1606
+        case .needsXAISignIn: return 1007
         }
     }
 
@@ -86,15 +89,15 @@ nonisolated enum GrokSTTError: Error, LocalizedError, CustomStringConvertible, C
         case .refreshInProgress:
             return "Grok session refresh is still running. Try again in a moment."
         case .unauthorized:
-            return "xAI rejected the speech-to-text credential (401)."
+            return "Your speech-to-text sign-in was rejected. Check your xAI key, or sign in again with the grok CLI, then Retry."
         case .forbidden:
-            return "xAI denied this speech-to-text request (403)."
+            return "This account isn't allowed to use speech-to-text (403)."
         case .rateLimited:
-            return "xAI rate-limited speech-to-text. Wait and tap Retry."
+            return "Speech-to-text is rate-limited. Wait and tap Retry."
         case .timeout:
             return "Timed out waiting for Grok speech-to-text."
         case .offline:
-            return "Couldn't reach xAI. Your recording is kept — Retry sends it again."
+            return "Couldn't reach the speech service. Your recording is kept — Retry sends it again."
         case let .server(status, message):
             if message.value.isEmpty {
                 return "Grok speech-to-text failed (HTTP \(status))."
@@ -116,6 +119,8 @@ nonisolated enum GrokSTTError: Error, LocalizedError, CustomStringConvertible, C
             return "Dictionary voice training stays on this Mac. Switch to a local voice engine to train pronunciations."
         case .videoUploadForbidden:
             return "Video files aren't uploaded to xAI. Extracted audio can be sent after you confirm."
+        case .needsXAISignIn:
+            return "Your Grok CLI is signed in through Cursor, which can't transcribe meetings. Try again to use this Mac, or add an xAI key."
         }
     }
 
@@ -167,6 +172,14 @@ nonisolated enum GrokSTTError: Error, LocalizedError, CustomStringConvertible, C
         default:
             return .server(status: status, message: GrokSTTSanitizedMessage(message))
         }
+    }
+
+    /// Like `fromHTTPStatus`, but tells a rejected key from bad audio: xAI answers 400 to both.
+    static func fromHTTPResponse(_ status: Int, body: Data, retryAfter: TimeInterval? = nil) -> GrokSTTError {
+        if status == 400, let text = String(data: body.prefix(4096), encoding: .utf8)?.lowercased(), text.contains("api key") {
+            return .unauthorized
+        }
+        return self.fromHTTPStatus(status, retryAfter: retryAfter)
     }
 
     static func sanitizedMessage(_ message: String) -> String {

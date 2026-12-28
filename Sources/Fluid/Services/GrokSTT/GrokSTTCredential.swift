@@ -12,6 +12,8 @@ nonisolated struct GrokSTTCredential: Equatable {
     let source: GrokSTTCredentialSource
     let expiresAt: Date?
     let accountLabel: String?
+    /// The only service this bearer may be sent to.
+    var service: GrokSTTService = .xai
 
     /// SHA-256 hex of the bearer. Safe to compare; never log the bearer itself.
     var bearerFingerprint: String {

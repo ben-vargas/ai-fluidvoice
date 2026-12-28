@@ -5,6 +5,7 @@ nonisolated enum GrokSTTAudioConverter {
     static let frameDuration: TimeInterval = 0.100
     static let samplesPerFrame = 1600
     static let bytesPerFrame = 3200
+    private static let wavHeaderBytes = 44
 
     static func pcm16LE(fromFloat32 samples: ArraySlice<Float>) -> Data {
         var data = Data(count: samples.count * 2)
@@ -24,7 +25,10 @@ nonisolated enum GrokSTTAudioConverter {
 
     /// 44-byte WAV header + PCM16 LE. Same scaling as `pcm16LE` / dictation history.
     static func wav(fromFloat32 samples: [Float]) -> Data {
-        let pcm = self.pcm16LE(fromFloat32: samples)
+        self.wav(fromPCM16: self.pcm16LE(fromFloat32: samples))
+    }
+
+    static func wav(fromPCM16 pcm: Data) -> Data {
         let dataByteCount = pcm.count
         let byteRate = self.sampleRate * 2
         var data = Data()
@@ -44,6 +48,19 @@ nonisolated enum GrokSTTAudioConverter {
         Self.appendUInt32LE(UInt32(dataByteCount), to: &data)
         data.append(pcm)
         return data
+    }
+
+    /// The samples of a file `wav(fromPCM16:)` made; `nil` for any other WAV.
+    static func pcm16(fromWAV wav: Data) -> Data? {
+        let header = self.wav(fromPCM16: Data()).prefix(self.wavHeaderBytes)
+        // The RIFF and data sizes differ; everything describing the format must not.
+        // Samples must also run to the end: other software adds chunks after them.
+        let sampleBytes = wav.dropFirst(40).prefix(4).reversed().reduce(0) { $0 << 8 | Int($1) }
+        guard wav.count > self.wavHeaderBytes, wav.prefix(4) == header.prefix(4),
+              wav.dropFirst(8).prefix(32) == header.dropFirst(8).prefix(32),
+              sampleBytes == wav.count - self.wavHeaderBytes, sampleBytes.isMultiple(of: 2)
+        else { return nil }
+        return Data(wav.dropFirst(self.wavHeaderBytes))
     }
 
     private static func appendUInt16LE(_ value: UInt16, to data: inout Data) {

@@ -201,7 +201,13 @@ final class RecordingGrokSTTResolver: GrokSTTCredentialResolving, @unchecked Sen
     var credential: GrokSTTCredential
     var alternate: GrokSTTCredential?
     var resolveDelayNanoseconds: UInt64 = 0
+    /// Set to differ from `credential`, as when a refresh changes who issued the sign-in.
+    var savedUsesCursor: Bool?
     private(set) var unauthorizedCallCount = 0
+
+    var usesCursorSession: Bool {
+        self.savedUsesCursor ?? self.credential.service.isCursor
+    }
 
     init(
         source: GrokSTTCredentialSource = .apiKey,

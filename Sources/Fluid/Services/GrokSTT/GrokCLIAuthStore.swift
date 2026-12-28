@@ -6,6 +6,8 @@ nonisolated struct GrokCLIAuthEntry: Decodable, Equatable {
     let oidc_issuer: String?
     let oidc_client_id: String?
     let email: String?
+    let api_origin: String?
+    let auth_mode: String?
 
     /// Explicitly NO refresh_token. A coding key for it must not exist.
     /// JSONDecoder ignores unknown keys by default — a store that contains
@@ -16,6 +18,8 @@ nonisolated struct GrokCLIAuthEntry: Decodable, Equatable {
         case oidc_issuer
         case oidc_client_id
         case email
+        case api_origin
+        case auth_mode
     }
 
     init(
@@ -23,13 +27,17 @@ nonisolated struct GrokCLIAuthEntry: Decodable, Equatable {
         expires_at: String? = nil,
         oidc_issuer: String? = nil,
         oidc_client_id: String? = nil,
-        email: String? = nil
+        email: String? = nil,
+        api_origin: String? = nil,
+        auth_mode: String? = nil
     ) {
         self.key = key
         self.expires_at = expires_at
         self.oidc_issuer = oidc_issuer
         self.oidc_client_id = oidc_client_id
         self.email = email
+        self.api_origin = api_origin
+        self.auth_mode = auth_mode
     }
 
     init(from decoder: Decoder) throws {
@@ -39,6 +47,8 @@ nonisolated struct GrokCLIAuthEntry: Decodable, Equatable {
         self.oidc_issuer = try container.decodeIfPresent(String.self, forKey: .oidc_issuer)
         self.oidc_client_id = try container.decodeIfPresent(String.self, forKey: .oidc_client_id)
         self.email = try container.decodeIfPresent(String.self, forKey: .email)
+        self.api_origin = try container.decodeIfPresent(String.self, forKey: .api_origin)
+        self.auth_mode = try container.decodeIfPresent(String.self, forKey: .auth_mode)
     }
 }
 
@@ -48,6 +58,7 @@ nonisolated struct GrokCLIAuthLoadedEntry: Equatable {
     let expiresAt: Date?
     let isExpired: Bool
     let isSelfConsistent: Bool
+    var service: GrokSTTService = .xai
 }
 
 nonisolated enum GrokCLISessionStatus: Equatable {
@@ -55,7 +66,7 @@ nonisolated enum GrokCLISessionStatus: Equatable {
     case unreadable
     case parseFailed
     case empty
-    case available(email: String?, expired: Bool)
+    case available(email: String?, expired: Bool, viaCursor: Bool = false)
 
     /// An expired entry can still be refreshed by the CLI when a request starts.
     var canAttemptSignIn: Bool {
@@ -106,6 +117,12 @@ nonisolated struct GrokCLIAuthStore {
         }
     }
 
+    /// The entry the next request would use.
+    func preferredEntry() -> GrokCLIAuthLoadedEntry? {
+        guard let entries = try? self.loadEntries() else { return nil }
+        return self.pick(from: entries, previousKeys: [:], exclude: nil)
+    }
+
     func sessionStatus() -> GrokCLISessionStatus {
         let path = self.resolvePath()
         if path.isEmpty {
@@ -120,7 +137,7 @@ nonisolated struct GrokCLIAuthStore {
             guard let picked = self.pick(from: entries, previousKeys: [:], exclude: nil) else {
                 return .empty
             }
-            return .available(email: picked.entry.email, expired: picked.isExpired)
+            return .available(email: picked.entry.email, expired: picked.isExpired, viaCursor: picked.service.isCursor)
         } catch GrokSTTError.grokStoreParseFailed {
             return .parseFailed
         } catch GrokSTTError.grokStoreUnreadable {
@@ -183,7 +200,13 @@ nonisolated struct GrokCLIAuthStore {
         for scopeKey in keys {
             guard let entry = object[scopeKey] else { continue }
             let trimmedKey = entry.key.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedKey.isEmpty else { continue }
+            guard !trimmedKey.isEmpty, !Self.isAPIKey(scopeKey: scopeKey, authMode: entry.auth_mode),
+                  let service = GrokCursorTranscription.service(
+                      scopeKey: scopeKey,
+                      issuer: entry.oidc_issuer,
+                      apiOrigin: entry.api_origin
+                  )
+            else { continue }
             let expiresAt = Self.parseExpiry(entry.expires_at)
             let isExpired = Self.isExpired(expiresAt, now: now)
             let issuer = entry.oidc_issuer ?? ""
@@ -196,14 +219,31 @@ nonisolated struct GrokCLIAuthStore {
                     entry: entry,
                     expiresAt: expiresAt,
                     isExpired: isExpired,
-                    isSelfConsistent: isSelfConsistent
+                    isSelfConsistent: isSelfConsistent,
+                    service: service
                 )
             )
         }
         return loaded
     }
 
+    /// An xAI sign-in comes first, because xAI streams and returns word timings. A Cursor one is used when it
+    /// is the only one, or when the xAI one has expired. If both have, the one that lasted longer is the one the
+    /// CLI still renews. An old xAI sign-in must not come back whenever the Cursor one is due for renewal.
     func pick(
+        from entries: [GrokCLIAuthLoadedEntry],
+        previousKeys: [String: String],
+        exclude: String?
+    ) -> GrokCLIAuthLoadedEntry? {
+        let xai = self.pickWithinService(from: entries.filter { !$0.service.isCursor }, previousKeys: previousKeys, exclude: exclude)
+        if let xai, !xai.isExpired { return xai }
+        let cursor = self.pickWithinService(from: entries.filter(\.service.isCursor), previousKeys: previousKeys, exclude: exclude)
+        if let cursor, !cursor.isExpired { return cursor }
+        guard let xai, let cursor else { return xai ?? cursor }
+        return (cursor.expiresAt ?? .distantPast) > (xai.expiresAt ?? .distantPast) ? cursor : xai
+    }
+
+    private func pickWithinService(
         from entries: [GrokCLIAuthLoadedEntry],
         previousKeys: [String: String],
         exclude: String?
@@ -229,6 +269,11 @@ nonisolated struct GrokCLIAuthStore {
         return best
     }
 
+    /// The CLI keeps a pasted API key in the same file. This sign-in mode promises not to use API billing.
+    private static func isAPIKey(scopeKey: String, authMode: String?) -> Bool {
+        scopeKey.hasSuffix("api_key") || authMode?.lowercased().filter(\.isLetter) == "apikey"
+    }
+
     func keySnapshot(from entries: [GrokCLIAuthLoadedEntry]) -> [String: String] {
         var snapshot: [String: String] = [:]
         for entry in entries {
@@ -242,7 +287,8 @@ nonisolated struct GrokCLIAuthStore {
             bearer: entry.entry.key,
             source: .grokCLISession,
             expiresAt: entry.expiresAt,
-            accountLabel: entry.entry.email
+            accountLabel: entry.entry.email,
+            service: entry.service
         )
     }
 

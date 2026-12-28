@@ -41,9 +41,10 @@ nonisolated enum GrokMeetingCaptions {
     static var isGrokSelected: Bool {
         GrokSTTSavedEngine.isFollowed
             && UserDefaults.standard.string(forKey: self.selectedSpeechModelDefaultsKey) == SettingsStore.SpeechModel.grokSTT.rawValue
+            && !GrokSTTSavedSignIn.usesCursor
     }
 
-    /// Grok captions a meeting only while it is the selected engine and it accepts the meeting's
+    /// Grok captions a meeting only while it is the selected engine with an xAI sign-in and it accepts the meeting's
     /// language, the same rule that sends the final transcript to Grok. Every other meeting keeps
     /// upstream's local captions, and its audio stays on the Mac.
     static func areSelected(languageCode: String) -> Bool {

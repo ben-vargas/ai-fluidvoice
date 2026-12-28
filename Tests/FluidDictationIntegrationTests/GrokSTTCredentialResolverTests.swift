@@ -92,6 +92,9 @@ final class GrokSTTCredentialResolverTests: XCTestCase {
         )
         XCTAssertEqual(credential.source, .grokCLISession)
         XCTAssertEqual(credential.bearer, "live-mismatch")
+        // The next request keeps the one that works instead of refreshing the expired one.
+        let next = try await resolver.resolveCredential()
+        XCTAssertEqual(next.bearer, "live-mismatch")
         XCTAssertEqual(refresh.spawnCount, 0)
     }
 
@@ -211,6 +214,191 @@ final class GrokSTTCredentialResolverTests: XCTestCase {
         XCTAssertEqual(credential.bearer, "fresh-consistent")
         XCTAssertEqual(credential.source, .grokCLISession)
         XCTAssertEqual(refresh.spawnCount, 1)
+    }
+
+    /// A current CLI can answer the refresh of an old xAI sign-in with a Cursor one.
+    func testRefreshThatEndsInACursorSessionIsUsedAsOne() async throws {
+        let files = MemoryGrokSTTFileSystem()
+        files.files[self.authPath] = self.sessionJSON(key: "old-xai", expiresFromNow: -3600)
+        files.executables.insert("/Users/test/.grok/bin/grok")
+        let refresh = CountingGrokCLIRefresh()
+        refresh.onRefresh = {
+            files.files[self.authPath] = Data(#"{"cursor::session":{"key":"cursor-token","oidc_issuer":"https://cursor.com"}}"#.utf8)
+        }
+        let resolver = self.makeResolver(
+            mode: .grokCLISession,
+            apiKeys: InMemoryGrokSTTAPIKeyStore(),
+            files: files,
+            refresh: refresh
+        )
+        XCTAssertFalse(resolver.usesCursorSession)
+        let credential = try await resolver.resolveCredential()
+        XCTAssertEqual(credential.bearer, "cursor-token")
+        XCTAssertTrue(credential.service.isCursor)
+        XCTAssertTrue(resolver.usesCursorSession)
+    }
+
+    /// Both sign-ins stay in the file, so the next request must not start with the refused one again.
+    func testRefusedXAISignInGivesWayToTheCursorOne() async throws {
+        let files = MemoryGrokSTTFileSystem()
+        let cursor = #"{"cursor::session":{"key":"cursor-token","oidc_issuer":"https://cursor.com"},"#
+        let both = { (xai: String) in
+            Data(cursor.utf8) + self.sessionJSON(key: xai, expiresFromNow: 3600).drop { $0 != UInt8(ascii: "\"") }
+        }
+        files.files[self.authPath] = both("refused")
+        let resolver = self.makeResolver(
+            mode: .grokCLISession,
+            apiKeys: InMemoryGrokSTTAPIKeyStore(),
+            files: files,
+            refresh: CountingGrokCLIRefresh()
+        )
+        let first = try await resolver.resolveCredential()
+        XCTAssertEqual(first.bearer, "refused")
+        XCTAssertFalse(resolver.usesCursorSession)
+
+        let recovered = try await resolver.resolveCredentialAfterUnauthorized(rejectedBearerFingerprint: first.bearerFingerprint)
+        XCTAssertTrue(recovered.service.isCursor)
+        XCTAssertTrue(resolver.usesCursorSession)
+        let next = try await resolver.resolveCredential()
+        XCTAssertEqual(next.bearer, "cursor-token")
+
+        // Cursor refusing its own doesn't bring back the one xAI refused, so meetings stay on this Mac.
+        do {
+            _ = try await resolver.resolveCredentialAfterUnauthorized(rejectedBearerFingerprint: next.bearerFingerprint)
+            XCTFail("both were refused")
+        } catch {
+            XCTAssertEqual(error as? GrokSTTError, .unauthorized)
+        }
+        XCTAssertTrue(resolver.usesCursorSession)
+
+        // A new xAI sign-in is preferred again, and a refused one is still tried when nothing else is left.
+        files.files[self.authPath] = both("renewed")
+        XCTAssertFalse(resolver.usesCursorSession)
+        files.files[self.authPath] = self.sessionJSON(key: "refused", expiresFromNow: 3600)
+        let only = try await resolver.resolveCredential()
+        XCTAssertEqual(only.bearer, "refused")
+    }
+
+    /// xAI can refuse a sign-in for a moment. It must stay usable once the other one can't be renewed.
+    func testRefusedSignInIsTheLastResort() async throws {
+        let files = MemoryGrokSTTFileSystem()
+        let session = { (key: String, client: String, expires: TimeInterval) in
+            String(bytes: self.sessionJSON(key: key, expiresFromNow: expires), encoding: .utf8)?
+                .replacingOccurrences(of: "client-a", with: client).dropFirst().dropLast(2) ?? ""
+        }
+        let write = { (sessions: [Substring]) in
+            files.files[self.authPath] = Data("{\(sessions.joined(separator: ","))}".utf8)
+        }
+        files.executables.insert("/Users/test/.grok/bin/grok")
+        let refresh = CountingGrokCLIRefresh()
+        let resolver = self.makeResolver(
+            mode: .grokCLISession, apiKeys: InMemoryGrokSTTAPIKeyStore(), files: files, refresh: refresh
+        )
+        write([session("first", "one", 3600), session("second", "two", 3600)])
+        let recovered = try await resolver.resolveCredentialAfterUnauthorized(
+            rejectedBearerFingerprint: GrokSTTCredential.fingerprint("first")
+        )
+        XCTAssertEqual(recovered.bearer, "second")
+
+        // The other one expires, and the CLI doesn't renew it.
+        write([session("first", "one", 3600), session("second", "two", -60)])
+        let unrenewed = try await resolver.resolveCredential()
+        XCTAssertEqual(unrenewed.bearer, "first")
+        XCTAssertEqual(refresh.spawnCount, 1)
+
+        // Or the CLI is gone.
+        files.executables = []
+        let withoutCLI = try await resolver.resolveCredential()
+        XCTAssertEqual(withoutCLI.bearer, "first")
+        XCTAssertEqual(refresh.spawnCount, 1)
+
+        // Or the CLI removes the other one. With only refused ones left, the refusal is forgotten.
+        files.executables = ["/Users/test/.grok/bin/grok"]
+        refresh.onRefresh = { write([session("first", "one", 3600)]) }
+        let removed = try await resolver.resolveCredential()
+        XCTAssertEqual(removed.bearer, "first")
+        XCTAssertEqual(refresh.spawnCount, 2)
+        write([session("first", "one", 3600), session("second", "two", -60)])
+        let remembered = try await resolver.resolveCredential()
+        XCTAssertEqual(remembered.bearer, "first")
+        XCTAssertEqual(refresh.spawnCount, 2)
+    }
+
+    /// Normal selection passes over a live xAI entry behind an expired one, so recovery must not find it either.
+    func testRefusedCursorSignInDoesNotRecoverToXAI() async throws {
+        let files = MemoryGrokSTTFileSystem()
+        files.files[self.authPath] = Data(#"{"cursor::session":{"key":"cursor-token","oidc_issuer":"https://cursor.com"},"#.utf8)
+            + self.expiredConsistentAndLiveMismatchedJSON().drop { $0 != UInt8(ascii: "\"") }
+        let resolver = self.makeResolver(
+            mode: .grokCLISession, apiKeys: InMemoryGrokSTTAPIKeyStore(), files: files, refresh: CountingGrokCLIRefresh()
+        )
+        let credential = try await resolver.resolveCredential()
+        XCTAssertEqual(credential.bearer, "cursor-token")
+        do {
+            let next = try await resolver.resolveCredentialAfterUnauthorized(rejectedBearerFingerprint: credential.bearerFingerprint)
+            XCTFail("recovered to \(next.service)")
+        } catch {
+            XCTAssertEqual(error as? GrokSTTError, .unauthorized)
+        }
+        XCTAssertTrue(resolver.usesCursorSession)
+    }
+
+    /// The file notice and the preview go by `usesCursorSession`, so a request must not go to xAI while it is true.
+    func testRefusedXAISignInDoesNotReplaceAnExpiredCursorOne() async throws {
+        let files = MemoryGrokSTTFileSystem()
+        let write = { (expires: TimeInterval) in
+            let date = ISO8601DateFormatter().string(from: self.now.addingTimeInterval(expires))
+            files.files[self.authPath] =
+                Data(#"{"cursor::session":{"key":"cursor-token","oidc_issuer":"https://cursor.com","expires_at":"\#(date)"},"#.utf8)
+                    + self.sessionJSON(key: "refused", expiresFromNow: 3600).drop { $0 != UInt8(ascii: "\"") }
+        }
+        write(3600)
+        let resolver = self.makeResolver(
+            mode: .grokCLISession, apiKeys: InMemoryGrokSTTAPIKeyStore(), files: files, refresh: CountingGrokCLIRefresh()
+        )
+        _ = try await resolver.resolveCredentialAfterUnauthorized(rejectedBearerFingerprint: GrokSTTCredential.fingerprint("refused"))
+        write(-60)
+        for executables in [[], ["/Users/test/.grok/bin/grok"]] as [Set<String>] {
+            files.executables = executables
+            XCTAssertTrue(resolver.usesCursorSession)
+            do {
+                let credential = try await resolver.resolveCredential()
+                XCTFail("sent to \(credential.service)")
+            } catch {
+                XCTAssertTrue(error is GrokSTTError)
+            }
+        }
+    }
+
+    /// The whole path of a live preview whose xAI sign-in is refused: socket, recovery, Cursor.
+    @MainActor
+    func testRefusedXAISignInMovesTheLivePreviewToCursor() async throws {
+        let files = MemoryGrokSTTFileSystem()
+        files.files[self.authPath] = Data(#"{"cursor::session":{"key":"cursor-token","oidc_issuer":"https://cursor.com"},"#.utf8)
+            + self.sessionJSON(key: "refused", expiresFromNow: 3600).drop { $0 != UInt8(ascii: "\"") }
+        let transport = FakeGrokSTTWebSocketTransport()
+        transport.enqueueConnectFailure(GrokSTTError.unauthorized)
+        let http = CursorHTTP(replies: ["live"])
+        let provider = GrokSTTProvider(
+            resolver: self.makeResolver(
+                mode: .grokCLISession,
+                apiKeys: InMemoryGrokSTTAPIKeyStore(),
+                files: files,
+                refresh: CountingGrokCLIRefresh()
+            ),
+            transport: transport,
+            http: http
+        )
+        provider.recordingSessionWillStart()
+        var text = ""
+        for _ in 0..<300 where text.isEmpty {
+            text = try await provider.transcribeStreaming([Float](repeating: 0.3, count: 16_000)).text
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        provider.recordingSessionDidCancel()
+        XCTAssertEqual(text, "live")
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertEqual(http.requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer cursor-token")
     }
 
     func testRefreshSpawnsSessionsListOnly() async throws {

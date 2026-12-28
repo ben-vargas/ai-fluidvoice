@@ -296,6 +296,8 @@ final nonisolated class GrokSTTWebSocketSession: NSObject, StreamingTranscriptio
             if remaining <= 0 {
                 throw GrokSTTError.timeout
             }
+            // Every connect passes here, so a Cursor token can never reach xAI.
+            guard !credential.service.isCursor else { throw GrokSTTError.needsXAISignIn }
             var request = Self.makeRequest(configuration: self.configuration, credential: credential)
             request.timeoutInterval = remaining
             GrokSTTLog.debug(GrokSTTLog.describeRequest(request))
